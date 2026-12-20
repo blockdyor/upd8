@@ -14,7 +14,16 @@ omarchy plugin add https://github.com/blockdyor/upd8.git --enable
 
 ## Usage
 
-Left-click the arrows to open the panel. Right-click to check for updates. A dash means unchecked, a question mark means unavailable. The number totals known results only. The time records the last check attempt. Refresh after installing.
+Left-click the arrows to open the panel. Right-click to check for updates. A dash means unchecked, a question mark means unavailable. Hover for the total or open the panel for individual counts. The icon always occupies one bar slot. Its color indicates the number of known updates, regardless of severity.
+
+| Known updates | Icon |
+| --- | --- |
+| 0 or unchecked | Theme foreground |
+| 1–4 | Amber |
+| 5–9 | Orange |
+| 10+ | Red |
+
+The tooltip identifies incomplete checks. The time records the last check attempt. Refresh after installing.
 
 - **System + AUR** opens `omarchy update` in a terminal. Omarchy controls the system upgrade.
 - **Flatpak** opens `flatpak update` with its normal prompts.

@@ -28,6 +28,11 @@ BarWidget {
   readonly property bool partial: counts.includes(-1)
   readonly property string script: decodeURIComponent(Qt.resolvedUrl("upd8.sh").toString().slice(7))
 
+  readonly property string summary: scan.running ? tr.t("busy")
+    : !counts.length ? tr.t("unchecked")
+    : counts.every(n => n < 0) ? tr.t("unknown")
+    : tr.t("total") + " " + total + (partial ? "  ·  " + tr.t("partial") : "")
+
   function close() { popupOpen = false }
   function refresh() {
     if (!offline && !scan.running) scan.running = true
@@ -62,8 +67,13 @@ BarWidget {
     id: trigger
     anchors.fill: parent
     bar: root.bar
-    text: root.symbol + (scan.running ? " …" : root.total ? " " + root.total : "") + (root.partial ? " ?" : "")
-    tooltipText: "upd8 · blockdyor"
+    text: root.symbol
+    active: root.total > 0
+    readonly property bool darkBar: foreground.hslLightness > 0.5
+    activeColor: root.total >= 10 ? (darkBar ? "#ff636d" : "#b91435")
+               : root.total >= 5 ? (darkBar ? "#ff943d" : "#bc4700")
+               : (darkBar ? "#ffdb57" : "#926900")
+    tooltipText: "upd8 · " + root.summary
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.refresh()
       else root.popupOpen = !root.popupOpen
@@ -111,6 +121,7 @@ BarWidget {
         }
       }
       Rectangle { width: parent.width; height: Style.space(2); color: "#f7931a" }
+      LabelText { width: parent.width; text: root.summary; font.bold: true }
       Repeater {
         model: ["Arch Linux", "AUR", "Flatpak", tr.t("plugins")]
         delegate: Item {
