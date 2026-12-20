@@ -6,6 +6,7 @@
   "unknown": "Unavailable",
   "manual": "Manual",
   "auto": "Every 12 hours",
+  "autoShort": "12h",
   "unchecked": "Not checked",
   "arch": "Arch repositories",
   "firmware": "Firmware",

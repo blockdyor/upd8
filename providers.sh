@@ -3,7 +3,12 @@
 # Optional machine-wide providers. Only retain names and versions, never raw
 # replies (fwupd can include serial numbers, GUIDs and device identifiers).
 probe() {
-  timeout -k 3 60 "$@" </dev/null 2>/dev/null | head -c 4194304
+  # A producer may exit successfully after writing past the cutoff. Check
+  # for one more byte so a truncated reply can never look complete.
+  timeout -k 3 60 "$@" </dev/null 2>/dev/null | {
+    head -c 4194304 || exit 65
+    [[ $(head -c 1 | wc -c) == 0 ]] || exit 65
+  }
 }
 
 firmware() {
@@ -14,16 +19,20 @@ firmware() {
   # fwupdmgr returns 2 if the metadata is already fresh.
   ((rc == 0 || rc == 2)) || return 1
   # Some versions signal "nothing to do" with exit 2 and no JSON.
-  rows=$({ probe fwupdmgr get-updates "${opts[@]}" || {
-    [[ $? == 2 ]] || exit 1
-    echo '{"Devices":[]}'
-  }; } | jq -ec '
+  rc=0
+  rows=$(probe fwupdmgr get-updates "${opts[@]}" | jq -c '
     if (.Devices|type) != "array" then error("missing devices") else
-    [.Devices[] | [.Name, .Version, .Releases[0].Version]] end') || return 1
+    [.Devices[] | [.Name, .Version, .Releases[0].Version]] end') || rc=$?
+  # Some builds print an empty Devices list *and* return 2. Never append
+  # a second JSON result, which could hide the first in the snapshot.
+  if ((rc == 2)) && [[ -z $rows || $rows == '[]' ]]; then rows='[]'
+  elif ((rc != 0)) || [[ -z $rows ]]; then return 1
+  fi
   if [[ $rows == '[]' ]]; then
     probe fwupdmgr get-devices "${opts[@]}" | jq -ec '
       if (.Devices|type) != "array" then error("missing devices")
-      elif any(.Devices[]; (.Flags // []) | index("supported")) then []
+      elif any(.Devices[]; (.Flags|type) != "array") then error("missing device flags")
+      elif any(.Devices[]; .Flags | index("supported")) then []
       else "unsupported" end'
   else
     printf '%s\n' "$rows"
@@ -42,21 +51,22 @@ outdated() {
     uv)
       probe uv tool list --outdated --color never | awk '
         /^- / || !NF {next}
-        NF==4 && $3=="[latest:" {sub(/^v/,"",$2); sub(/\]$/,"",$4); print $1,$2,$4; next}
+        NF==4 && $3=="[latest:" && $4~/\]$/ {sub(/^v/,"",$2); sub(/\]$/,"",$4); print $1,$2,$4; next}
         {exit 1}' | jq -Rc -s 'split("\n") | map(select(length>0) | split(" "))' ;;
     npm)
       # npm exits 1 both for outdated packages and errors. Reject error objects.
-      local json rc=0
-      json=$(probe npm outdated --global --json --ignore-scripts --no-update-notifier) || rc=$?
-      ((rc <= 1)) || return 1
-      jq -ec 'if type != "object" or has("error") then error("npm failed") else
-        [to_entries[] | select(.value.current != .value.wanted) |
-          [.key, .value.current, .value.wanted]] end' <<<"$json" ;;
+      { probe npm outdated --global --json --ignore-scripts --no-update-notifier || [[ $? == 1 ]]; } |
+        jq -ec 'if type != "object" or has("error") or
+          any(.[]; (.current|type)!="string" or (.wanted|type)!="string")
+          then error("npm failed") else
+          [to_entries[] | select(.value.current != .value.wanted) |
+            [.key, .value.current, .value.wanted]] end' ;;
     brew)
       # Never let an inventory check upgrade Homebrew itself.
       probe env HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew outdated --json=v2 |
-        jq -ec '[.formulae[], .casks[] | select(.pinned != true) |
-          [.name, .installed_versions[0], .current_version]]' ;;
+        jq -ec 'if (.formulae|type)!="array" or (.casks|type)!="array" then error("bad brew response") else
+          [.formulae[], .casks[] | select(.pinned != true) |
+            [.name, .installed_versions[0], .current_version]] end' ;;
     snap)
       probe snap refresh --list | awk '
         /^Name +Version/ || /^All snaps up to date/ || !NF {next}
@@ -70,8 +80,9 @@ check_providers() (
   local key result
   for key in firmware mise uv npm brew snap; do
     [[ $key == firmware ]] || command -v "$key" >/dev/null || continue
-    if ! result=$(outdated "$key" 2>/dev/null | jq -ec --arg key "$key" '
-        def clean: type == "string" and length <= 120 and (test("[[:cntrl:]\u202a-\u202e\u2066-\u2069]")|not);
+    if ! result=$(outdated "$key" 2>/dev/null | jq -enc --arg key "$key" '
+        def clean: type == "string" and length <= 120 and (test("[[:cntrl:]\u0080-\u009f\u2028-\u202e\u2066-\u2069]")|not);
+        input | if any(inputs;true) then error("multiple provider replies") end |
         if ($key=="firmware" and (.=="missing" or .=="unsupported")) or
            (type=="array" and length<=1000 and all(.[];
              type=="array" and length==3 and all(.[];clean) and .[0]!="" and .[2]!=""))
@@ -127,7 +138,8 @@ local_providers() (
   export MISE_OFFLINE=1
   local key result
   while read -r key; do
-    if result=$(installed_versions "$key" 2>/dev/null | jq -ec --arg key "$key" '
+    if result=$(installed_versions "$key" 2>/dev/null | jq -enc --arg key "$key" '
+        input | if any(inputs;true) then error("multiple local replies") end |
         {($key): (group_by(.[0]) | map(select(length==1)) | map(.[0]) | INDEX(.[0]))}' 2>/dev/null); then
       printf '%s\n' "$result"
     fi
