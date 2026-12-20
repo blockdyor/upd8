@@ -47,8 +47,16 @@ check_providers | jq -se 'length == 6 and add == {
 echo '{"Devices":[{"Flags":["supported"]}]}' > "$tmp/devices"
 echo '{"node":{"current":"1","latest":"2\u2028spoof"}}' > "$tmp/mise.reply"
 check_providers | jq -se 'add | .firmware==[] and .mise==null'
-echo '{"Devices":[{"Flags":"unsupported"}]}' > "$tmp/devices"
-check_providers | jq -se 'add | .firmware==null'
+# An unflagged device must not mask other devices or leak identifiers.
+echo '{"Devices":[{"DeviceId":"sample","Serial":"private"},{"Flags":["updatable"]}]}' > "$tmp/devices"
+check_providers firmware | jq -e '. == {firmware:"unsupported"}'
+echo '{"Devices":[{"DeviceId":"sample"},{"Flags":["supported"]}]}' > "$tmp/devices"
+check_providers firmware | jq -e '. == {firmware:[]}'
+for bad in 'null' '{}' '{"DeviceId":""}' '{"Flags":"unsupported"}' \
+    '{"DeviceId":"sample","Flags":null}' '{"Flags":[true]}'; do
+  printf '{"Devices":[{"Flags":["supported"]},%s]}\n' "$bad" > "$tmp/devices"
+  check_providers firmware | jq -e '. == {firmware:null}'
+done
 
 # Multiple local documents cannot prove that a pending update was installed.
 echo '{"extra":{"mise":[["node","18","22"]]}}' > "$tmp/cache"

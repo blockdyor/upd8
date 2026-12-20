@@ -30,9 +30,17 @@ firmware() {
   fi
   if [[ $rows == '[]' ]]; then
     probe fwupdmgr get-devices "${opts[@]}" | jq -ec '
+      # fwupd can omit Flags on a device with no flags. Validate every
+      # record before checking support, even after a supported device.
+      def device_flags:
+        if type != "object" then error("invalid device")
+        elif has("Flags") then
+          if (.Flags|type) == "array" and all(.Flags[]; type == "string")
+          then .Flags else error("invalid device flags") end
+        elif (.DeviceId|type) == "string" and .DeviceId != "" then []
+        else error("invalid device") end;
       if (.Devices|type) != "array" then error("missing devices")
-      elif any(.Devices[]; (.Flags|type) != "array") then error("missing device flags")
-      elif any(.Devices[]; .Flags | index("supported")) then []
+      elif (.Devices | map(device_flags) | any(.[]; index("supported"))) then []
       else "unsupported" end'
   else
     printf '%s\n' "$rows"
