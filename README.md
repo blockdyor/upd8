@@ -59,9 +59,11 @@ When the firmware row says **Install fwupd via Review**, open **Review**. If oth
 
 Setup checks firmware on any brand, including Lenovo. It refreshes metadata and lists any releases for the next review. It never flashes newly discovered firmware during setup.
 
-[Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. **No supported devices** means fwupd found no supported devices in the available metadata. **Up to date** only covers the devices it can check. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
+[Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. The firmware row shows **Up to date** when a successful check offers no updates. Hover over the row or open the info view to check coverage. **No supported devices** means the available metadata covers none of the detected devices. Firmware on those devices may still need a vendor update. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
 
 ### Plugin review
+
+Starting in 0.2.5, upd8 verifies its own updates against the installed [maintainer public key](maintainer.asc). Review the [trust and merge rules](SECURITY.md#self-update-authentication) before installing. Third-party plugins still require independent review.
 
 The terminal shows each plugin’s repository, short commit IDs and change summary. Type `d` for full commit IDs, recent subjects and text diffs. The plan appears again before you approve it. A changed remote tip, branch, origin or working tree stops installation of that plugin and all later actions. Treat diff content as untrusted. Binary changes need separate review. Cancelled updates stay pending.
 
@@ -73,11 +75,11 @@ The terminal shows each plugin’s repository, short commit IDs and change summa
 
 upd8 has no analytics or relay. Checks can reveal your IP, package names or repository interests to configured providers and GitHub. Each provider has its own network, telemetry and cache settings. See [SECURITY.md](SECURITY.md) for what is stored and which code runs.
 
-The widget compares pending entries with local versions on startup, after a review and when opening the popup. This preserves the 12-hour schedule. With inotify-tools, it also checks after pacman releases its database lock. Failed local lookups leave entries pending. Run **Check** again if a provider has changed or an update requires a restart.
+The widget compares pending entries with local versions on startup, after a review and when opening the popup. This preserves the 12-hour schedule. With inotify-tools, it also checks after pacman releases its database lock. Flatpak reconciliation compares the deployed ref and commit, and Snap compares the package revision. Failed or ambiguous local lookups leave entries pending. Run **Check** again if a provider has changed or an update requires a restart.
 
 ## Dependencies and development
 
-Omarchy with Quickshell bar plugins, Bash, Git, jq, GNU coreutils, flock (util-linux), sed, grep and awk. Arch checks use checkupdates (pacman-contrib). The plugin interface is in English.
+Omarchy with Quickshell bar plugins, Bash, Git, GnuPG for self-updates, jq, GNU coreutils, flock (util-linux), sed, grep and awk. Arch checks use checkupdates (pacman-contrib). The plugin interface is in English.
 
 ```sh
 omarchy plugin validate "$PWD"

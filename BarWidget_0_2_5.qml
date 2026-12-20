@@ -14,7 +14,7 @@ BarWidget {
   moduleName: "io.github.blockdyor.upd8"
   // Keep the version in the loaded component. Reading manifest.json would
   // report the new files even when the shell is still running older QML.
-  readonly property string widgetVersion: "0.2.4"
+  readonly property string widgetVersion: "0.2.5"
   Commons.ShellIpc {
     target: root.moduleName
     function version(): string { return root.widgetVersion }
@@ -59,15 +59,19 @@ BarWidget {
       if (extra[key] === undefined) continue
       const [name, action, check] = providers[key]
       const value = extra[key]
-      list.push({ name, shortName: key === "npm" ? "npm" : name, action, check,
-        failed: value === null, rows: Array.isArray(value) ? value : [],
-        note: typeof value === "string" ? tr.t(value) : "" })
+      // A completed firmware check can have no offers and no covered devices.
+      // Keep coverage in the tooltip and info view alongside the commands.
+      const noCoverage = value === "unsupported"
+      list.push({ name, shortName: key === "npm" ? "npm" : name, action,
+        check: noCoverage ? check + "\n" + tr.t("unsupported") : check,
+        failed: value === null, unchecked: value === "unchecked", rows: Array.isArray(value) ? value : [],
+        note: typeof value === "string" && !noCoverage ? tr.t(value) : "" })
     }
     // Keep pending rows above the fold without changing the order of actions.
     return list.filter(s => s.rows.length > 0).concat(list.filter(s => !s.rows.length))
   }
   readonly property int total: sources.reduce((sum, source) => sum + source.rows.length, 0)
-  readonly property bool partial: sources.some(source => source.failed)
+  readonly property bool partial: sources.some(source => source.failed || source.unchecked)
   readonly property string script: decodeURIComponent(Qt.resolvedUrl("upd8.sh").toString().slice(7))
 
   readonly property bool busy: scan.running || task.running
@@ -100,6 +104,7 @@ BarWidget {
     return updateCount(n) + (source.failed ? " · " + tr.t("partial") : "")
   }
   function notifyUpdates() {
+    if (offline || settings?.notifications === "Off" || total === 0) return
     // Desktop history and lock screens should not expose the machine inventory.
     Quickshell.execDetached(["omarchy-notification-send", "--app-name", "upd8", "-g", symbol,
       "-u", "normal", "--transient", "upd8", resultSummary])
@@ -112,6 +117,10 @@ BarWidget {
         const row = source.rows[index]
         const prefix = (source.shortName ?? source.name) + "/"
         if (typeof row === "string") {
+          if (source.action === "f") {
+            const ref = row.match(/^(\S+)\/[^/ ]+\/[^/ ]+ ([a-f0-9]{12,64})(?: (.*))?$/)
+            if (ref) return { name: prefix + ref[1], version: ref[3] || ref[2] }
+          }
           const split = row.indexOf(" ")
           return { name: prefix + (split < 0 ? row : row.slice(0, split)),
                    version: split < 0 ? "" : row.slice(split + 1) }
@@ -130,6 +139,15 @@ BarWidget {
     // Wait for the details view to become visible and finish layout.
     Qt.callLater(() => details.positionViewAtIndex(first, ListView.Beginning))
   }
+  function validText(value, limit) {
+    return typeof value === "string" && value.length <= limit
+      && !/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(value)
+  }
+  function validPlugin(p) {
+    return Array.isArray(p) && p.length === 3 && p.every(s => validText(s, 255))
+      && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p[0])
+      && ((p[1] === "?" && p[2] === "?") || [p[1],p[2]].every(s => /^[0-9a-f]{12}$/.test(s)))
+  }
   function validExtras(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false
     return Object.keys(value).every(key => {
@@ -137,7 +155,7 @@ BarWidget {
       const rows = value[key]
       return rows === null || rows === "unchecked" || (key === "firmware" && ["missing", "unsupported"].includes(rows))
         || (Array.isArray(rows) && rows.length <= 1000 && rows.every(row =>
-          Array.isArray(row) && row.length === 3 && row.every(s => typeof s === "string" && s.length <= 120)))
+          Array.isArray(row) && row.length === 3 && row[0] !== "" && row[2] !== "" && row.every(s => validText(s, 120))))
     })
   }
 
@@ -216,7 +234,12 @@ BarWidget {
         try {
           if (!text.trim() && !root.loaded) return
           const data = JSON.parse(text)
-          if (scan.command[2] === "cached" && data.detected && root.validExtras(data.detected)) {
+          if (scan.command[2] === "cached" && data.detected && root.validExtras(data.detected)
+              && Object.keys(data.detected).every(k => data.detected[k] === "unchecked")) {
+            root.packages = [[], [], []]
+            root.inventory = []
+            root.counts = []
+            root.lastCheck = 0
             root.extra = data.detected
             return
           }
@@ -224,9 +247,12 @@ BarWidget {
               || !Array.isArray(data.counts) || data.counts.length !== 4
               || !data.counts.every(n => Number.isInteger(n) && n >= -1 && n <= 100000)
               || !Array.isArray(data.packages) || data.packages.length !== 3
-              || !data.packages.every(a => Array.isArray(a) && a.length <= 5000 && a.every(s => typeof s === "string" && s.length <= 240))
+              || !data.packages.every((a, i) => Array.isArray(a) && a.length <= 5000
+                   && a.length === Math.max(0, data.counts[i]) && a.every(s => s !== "" && root.validText(s, 240)))
               || !Array.isArray(data.plugins) || data.plugins.length > 1000
-              || !data.plugins.every(p => Array.isArray(p) && p.length === 3 && p.every(s => typeof s === "string" && s.length <= 255)))
+              || !data.plugins.every(p => root.validPlugin(p))
+              || data.counts[3] !== (data.plugins.some(p => p[2] === "?") ? -1
+                   : data.plugins.filter(p => p[1] !== p[2]).length))
             throw new Error("Invalid snapshot")
           root.extra = data.extra ?? {}
           root.packages = data.packages
@@ -322,6 +348,8 @@ BarWidget {
                : root.total >= 5 ? (darkBar ? "#ff943d" : "#bc4700")
                : (darkBar ? "#ffdb57" : "#926900")
     tooltipText: "upd8 · " + root.summary
+    // Omarchy takes a copy on hover. Refresh it after a right-click scan.
+    onTooltipTextChanged: if (bar && tooltipHovered && !root.popupOpen) bar.showTooltip(trigger, tooltipText)
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.refresh()
       else root.popupOpen = !root.popupOpen

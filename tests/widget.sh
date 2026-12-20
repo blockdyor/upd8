@@ -73,6 +73,10 @@ ShellRoot {
           break
         case 1:
           app.check(w.widgetVersion === "$(jq -r .version manifest.json)", "widget version matches manifest")
+          app.check(!w.validExtras({npm:[["name","1","2\u202e"]]}) && !w.validExtras({npm:[["","1","2"]]}),
+            "reject direction controls and incomplete tool records")
+          app.check(!w.validPlugin(["item","unknown","222222222222"]) && !w.validText("line\nbreak", 240),
+            "reject malformed plugin and package records")
           app.check(!w.testTwinkle.running, "closed header is idle")
           w.popupOpen = true
           break
@@ -131,7 +135,14 @@ ShellRoot {
           w.extra = {firmware:"missing", npm:[["npm","1","2"]]}
           app.check(w.plan === "ni" && w.total === 1, "optional setup alongside updates")
           w.extra = {firmware:"unsupported"}
-          app.check(!w.plan, "no install offer for unsupported devices")
+          const firmware = () => w.sources.find(s => s.action === "w")
+          app.check(!w.plan && !w.partial && w.sourceStatus(firmware()) === "Up to date"
+            && firmware().check.includes("No supported devices"), "zero offers with a coverage note")
+          w.extra = {firmware:null}
+          app.check(w.partial && w.sourceStatus(firmware()) === "Unavailable", "failed firmware check")
+          w.extra = {firmware:[]}
+          app.check(!w.partial && w.sourceStatus(firmware()) === "Up to date"
+            && !firmware().check.includes("No supported devices"), "supported devices with no updates")
           w.packages = [["sample 1 → 2"], [], []]
           app.check(w.testTotal.text === "1 update", "singular total")
           w.inventory = [["io.github.blockdyor.upd8","123456789012","222222222222"]]
