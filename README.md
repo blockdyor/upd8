@@ -1,57 +1,82 @@
 # upd8
 
-**Review the diff. Choose the commit.** A small Omarchy bar widget by [blockdyor](https://github.com/blockdyor).
+Review system, app, development tool, firmware and plugin updates from one Omarchy bar icon. By [blockdyor](https://github.com/blockdyor).
 
-<p align="center"><img src="preview.png" width="420" alt="upd8 showing a package version change and one Update button"></p>
+<p align="center">
+  <img src="preview.png" width="330" alt="Example update counts, installed and available versions, Check and Review controls">
+  <img src="verify.png" width="330" alt="Verification view with check commands and a shortcut to the local plugin directory">
+</p>
 
 ## Install
 
-Review the code before installing. Omarchy loads plugins into its unsandboxed shell.
+Read [the security model](SECURITY.md) and review the code before installing. Omarchy loads plugins into its unsandboxed shell.
 
 ```sh
 omarchy plugin add https://github.com/blockdyor/upd8.git --enable
 ```
 
-## Usage
+After an upgrade, run `omarchy restart shell` if cached QML keeps the old controls. Existing settings and cached results carry over. Use **Check** to include newly supported sources.
 
-After upgrading from an earlier version, run `omarchy restart shell` if the old controls persist. A plugin reload alone can reuse cached QML.
+## Review a machine
 
-Left-click the arrows to see pending packages, versions and plugin revisions. Scroll for longer lists. Right-click the bar icon to check now. The icon color reflects the number of known updates, regardless of severity.
+1. Left-click the arrows. Use the info icon beside the check mode to inspect the commands and open the local plugin folder. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
+2. Select **Check** or right-click the icon. Checks query the configured providers. A fresh check with pending updates sends one transient Omarchy notification showing the total. Cached reads and empty results stay silent.
+3. The star banner shows the total across all checked sources. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
+4. Choose **Review**. The terminal prints the proposed commands. Type `y` to approve one or press Enter to skip. Each command can affect more packages than the last check showed. A command failure stops the sequence.
 
-| Known updates | Icon |
-| --- | --- |
-| 0 or unchecked | Theme foreground |
-| 1–4 | Amber |
-| 5–9 | Orange |
-| 10+ | Red |
+The tray icon and [animated star header](stars.gif) share the same color. The stars twinkle only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
 
-**Update** opens a terminal for the sources with pending changes. Arch and AUR use the full `omarchy update` workflow. Flatpak uses `flatpak update`. The current package transaction may differ from the last check. Review the terminal prompts before proceeding.
+## Coverage
 
-For plugin changes, read the diff and press Enter to skip or type the displayed 12-character commit prefix to approve an individual fast-forward. Treat all diff content as untrusted. Binary changes need separate review. upd8 never installs its own updates.
+**Core only** checks the first four rows. **All installed** also detects the listed tools on the shell’s PATH and reports whether firmware checks are available. It does not install missing checkers.
 
-The default interval is 12 hours from the last check. The bar reuses the saved result after reloads. After an update session, on startup and when opening the popup, upd8 compares pending entries with locally installed versions. This preserves the network check schedule and keeps skipped updates visible. With inotify-tools installed, upd8 also reconciles pending Arch and AUR entries when pacman releases its database lock. Right-click for a fresh result or wait for the next scheduled check. Manual mode only checks on right-click. Offline prevents new checks and actions. Changing modes does not stop work already started. The icon spins during activity unless reduced motion is enabled.
+| Source | Check | Action after approval |
+| --- | --- | --- |
+| Arch repositories | `checkupdates` in a separate database, including Omarchy and custom pacman repositories | `omarchy update` |
+| AUR | `yay -Qua` | Same system update |
+| Flatpak | `flatpak remote-ls --updates` | `flatpak update` |
+| Omarchy plugins | GitHub HTTPS tracking branches via `git ls-remote` | Review each diff and approve a specific fast-forward |
+| Firmware | `fwupdmgr refresh` and `get-updates` against enabled remotes | Separate prompt for `omarchy update firmware` |
+| mise | `mise outdated --global` | `mise upgrade --global` unless the system update already ran |
+| uv tools | `uv tool list --outdated` | `uv tool upgrade --all` |
+| Global npm | `npm outdated --global`, using the wanted version | `npm update --global` |
+| Homebrew | `brew outdated` using available metadata, with auto-update disabled | `brew upgrade` |
+| Snap | `snap refresh --list` | `snap refresh` |
 
-## Privacy and security
+Coverage depends on the installed tool versions, active runtimes, configured registries and vendor support. Project dependencies, containers, manually downloaded software and unlisted package managers are outside these checks. A successful system update can include AUR and mise even in Core only mode.
 
-No analytics, proxy service or unattended installs. The private local cache in `~/.cache/upd8/results.json` (or under `$XDG_CACHE_HOME`) stores the timestamp, counts, pending package names and versions, and Git plugin IDs with abbreviated commit hashes. Checks contact configured package sources and GitHub. Arch checks use a separate database under `$XDG_CACHE_HOME/upd8/checkupdates` (usually `~/.cache/upd8/checkupdates`) so they can run alongside the Omarchy indicator. Plugin checks use Git remote refs. A different tip counts as a change even if the histories diverge. Inspecting fetches code and shows commit subjects and diffs. Only GitHub HTTPS origins tracking an origin branch in the standard Omarchy plugin directory are supported. Non-Git folders are skipped.
+[Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. **No supported devices** means fwupd found no supported devices in the available metadata. **Up to date** only covers the devices it can check. If needed, install `fwupd` separately with `omarchy pkg add fwupd`. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
 
-upd8 refuses to apply its own updates. Other updaters can still change it. Review [the security model](SECURITY.md) before use.
+For plugins, read the diff and press Enter to skip or type the displayed 12-character commit prefix to approve an individual fast-forward. Treat diff content as untrusted. Binary changes need separate review. upd8 never installs its own updates.
 
-## Dependencies
+## Privacy and settings
 
-Omarchy with Quickshell bar plugins, Bash, Git, jq, GNU coreutils, flock (util-linux), sed, grep and awk. Package counts use checkupdates (pacman-contrib), yay and Flatpak. Missing providers show as unavailable. English and Italian are included.
+- **Update checks** defaults to **Manual**. **Every 12 hours** schedules from the last check, including manual checks. **Offline** prevents new network checks and update actions. Changing modes does not stop work already started.
+- **Sources** defaults to **All installed**. Choose **Core only** to avoid the extra registry and firmware probes. A previously saved automatic schedule remains active after an upgrade.
+- **Notifications** defaults to **Count only**. Choose **Off** to suppress notifications. No package names, plugin IDs or device information appear in them.
+
+upd8 has no analytics or relay. Checks can reveal your IP, package names or repository interests to configured providers and GitHub. Each provider has its own network, telemetry and cache settings. See [SECURITY.md](SECURITY.md) for what is stored and which code runs.
+
+The widget compares pending entries with local versions on startup, after a review and when opening the popup. This preserves the 12-hour schedule. With inotify-tools, it also checks after pacman releases its database lock. Failed local lookups leave entries pending. Run **Check** again if a provider has changed or an update requires a restart.
+
+## Dependencies and development
+
+Omarchy with Quickshell bar plugins, Bash, Git, jq, GNU coreutils, flock (util-linux), sed, grep and awk. Arch checks use checkupdates (pacman-contrib). The plugin interface is in English.
+
+```sh
+omarchy plugin validate "$PWD"
+shellcheck -x upd8.sh providers.sh tests/*.sh
+bash tests/check.sh
+bash tests/widget.sh
+```
+
+Tests use temporary repositories, mock providers, an offscreen widget and a stand-in notification command. The screenshots use sample data. GitHub Actions also runs qmllint and Gitleaks. [SonarQube Cloud](https://sonarcloud.io/dashboard?id=blockdyor_upd8) analyzes supported files separately.
 
 ## Remove
 
 ```sh
 omarchy plugin remove io.github.blockdyor.upd8
 ```
-
-## Development
-
-From this repository on Omarchy, run `omarchy plugin validate "$PWD"` and `bash tests/check.sh`. Tests use temporary repositories and mock package providers.
-
-GitHub Actions runs ShellCheck, qmllint, Gitleaks, the Omarchy manifest validator and isolated Git tests. [SonarQube Cloud](https://sonarcloud.io/dashboard?id=blockdyor_upd8) analyzes supported files separately.
 
 ## License
 

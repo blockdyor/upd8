@@ -32,7 +32,24 @@ exit 2
 CHECK
 printf '#!/bin/bash\necho "<img src=bad>"\n' > "$tmp/bin/yay"
 printf '#!/bin/bash\nexit 1\n' > "$tmp/bin/flatpak"
+# Never contact real optional providers, even when installed on the test host.
+for cmd in fwupdmgr mise uv npm brew snap; do
+  cat > "$tmp/bin/$cmd" <<'PROVIDER'
+#!/bin/bash
+case "${0##*/} $1" in
+  "fwupdmgr refresh") exit 2 ;;
+  "fwupdmgr get-devices") echo '{"Devices":[{"Flags":["supported"]}]}' ;;
+  "fwupdmgr get-updates") echo '{"Devices":[]}' ;;
+  "mise outdated") echo '{}' ;;
+  "npm outdated") echo '{}' ;;
+  "brew outdated") echo '{"formulae":[],"casks":[]}' ;;
+  "uv tool"|"snap refresh") [[ $2 == list || $2 == --list ]] || echo "${0##*/} $*" >> "$HOME/actions" ;;
+  *) echo "${0##*/} $*" >> "$HOME/actions" ;;
+esac
+PROVIDER
+done
 chmod +x "$tmp/bin/"*
+./upd8.sh cached | jq -e '.detected.mise=="unchecked" and .detected.firmware=="unchecked"'
 [[ $(./upd8.sh check) == "0 1 -1 0" ]]
 echo 'example' > "$tmp/source/file"
 target=$(commit)
@@ -82,7 +99,7 @@ export XDG_RUNTIME_DIR="$tmp/runtime with spaces"
 mkdir "$XDG_RUNTIME_DIR"
 cat > "$tmp/bin/omarchy-launch-floating-terminal-with-presentation" <<'LAUNCH'
 #!/usr/bin/env bash
-bash -c "$1"
+bash -c "$1" <<<y
 touch "$HOME/done"
 sleep 2
 [[ ! -d $HOME ]] || touch "$HOME/closed"
@@ -120,11 +137,14 @@ rm "$XDG_CACHE_HOME/upd8/results.json"
 first=$!
 ./upd8.sh scheduled > "$tmp/second"
 wait "$first"
-cmp "$tmp/first" "$tmp/second"
-./upd8.sh cached | cmp "$tmp/first" -
+jq -se 'map(select(.fresh)) | length == 1' "$tmp/first" "$tmp/second"
+jq -c 'del(.fresh)' "$tmp/first" > "$tmp/clean"
+jq -c 'del(.fresh)' "$tmp/second" | cmp "$tmp/clean" -
+./upd8.sh cached | cmp "$tmp/clean" -
+jq -e '.extra == {firmware:[],mise:[],uv:[],npm:[],brew:[],snap:[]}' "$tmp/clean"
 jq -e '.packages[0] == ["sample 1.0 → 1.1"] and .counts[0] == 1' "$tmp/first"
 [[ $(wc -l < "$tmp/checks") == 1 ]]
-jq '.time -= 43201' "$tmp/first" > "$XDG_CACHE_HOME/upd8/results.json"
+jq '.time -= 43201' "$tmp/clean" > "$XDG_CACHE_HOME/upd8/results.json"
 ./upd8.sh scheduled >/dev/null
 ./upd8.sh refresh >/dev/null
 [[ $(wc -l < "$tmp/checks") == 3 ]]
@@ -140,10 +160,12 @@ cat > "$tmp/bin/flatpak" <<'FLATPAK'
 echo "flatpak $*" >> "$HOME/actions"
 FLATPAK
 chmod +x "$tmp/bin/omarchy" "$tmp/bin/flatpak"
-./upd8.sh session sf
+./upd8.sh session sf <<<$'n\nn'
+[[ ! -s $tmp/actions ]]
+./upd8.sh session sf <<<$'y\ny'
 [[ $(cat "$tmp/actions") == $'system update\nflatpak update' ]]
 : > "$tmp/actions"
-if MOCK_RC=1 ./upd8.sh session sf; then exit 1; fi
+if MOCK_RC=1 ./upd8.sh session sf <<<y; then exit 1; fi
 if ./upd8.sh session 's;false'; then exit 1; fi
 [[ $(cat "$tmp/actions") == 'system update' ]]
 
@@ -176,4 +198,76 @@ touch "$tmp/query-failed"
 rm "$tmp/query-failed"
 ./upd8.sh cached | jq -e '.time==12345 and .counts==[0,-1,0,0]'
 [[ $(wc -l < "$tmp/checks") == 3 ]]
+# Provider routing is fixed. Firmware always has its own confirmation.
+: > "$tmp/actions"
+./upd8.sh session munbaw <<<$'y\ny\ny\ny\ny\nn'
+[[ $(cat "$tmp/actions") == $'mise upgrade --global\nuv tool upgrade --all\nnpm update --global\nbrew upgrade\nsnap refresh' ]]
+: > "$tmp/actions"
+./upd8.sh session smw <<<$'y\ny'
+[[ $(cat "$tmp/actions") == $'system update\nsystem update firmware' ]]
+: > "$tmp/actions"
+./upd8.sh session sm <<<$'n\ny'
+[[ $(cat "$tmp/actions") == 'mise upgrade --global' ]]
+if ./upd8.sh session w </dev/null; then exit 1; fi
+
+cat > "$tmp/bin/fwupdmgr" <<'FIRMWARE'
+#!/bin/bash
+[[ " $* " == *" --no-authenticate "* && " $* " == *" --no-unreported-check "* ]] || exit 1
+case $1 in
+  refresh) exit "${FW_RC:-2}" ;;
+  get-updates) echo "${FW_UPDATES}" ;;
+  get-devices) echo '{"Devices":[{"Flags":["updatable"]}]}' ;;
+  *) exit 1 ;;
+esac
+FIRMWARE
+printf '%s\n' '#!/bin/sh' 'echo "demo v1.2 [latest: 1.4]"' 'echo "- demo"' > "$tmp/bin/uv"
+printf '%s\n' '#!/bin/sh' 'echo "Name Version Rev Tracking Publisher Notes"' 'echo "demo 3 100 latest/stable publisher -"' > "$tmp/bin/snap"
+cat > "$tmp/bin/mise" <<'MISE'
+#!/bin/bash
+echo '{"node":{"current":"20.1","latest":"20.3"}}'
+MISE
+cat > "$tmp/bin/brew" <<'BREW'
+#!/bin/bash
+echo '{"formulae":[{"name":"foo","installed_versions":["1"],"current_version":"2"}],"casks":[]}'
+BREW
+cat > "$tmp/bin/npm" <<'NPM'
+#!/bin/bash
+echo '{"demo":{"current":"3","wanted":"4"},"held":{"current":"2","wanted":"2","latest":"3"}}'
+exit 1
+NPM
+export FW_UPDATES='{"Devices":[{"Name":"System Firmware","Serial":"secret","Guid":["hidden"],"Version":"1","Releases":[{"Version":"2"},{"Version":"1.5"}]}]}'
+./upd8.sh refresh > "$tmp/updated"
+jq -e '.fresh and .extra == {firmware:[["System Firmware","1","2"]],mise:[["node","20.1","20.3"]],uv:[["demo","1.2","1.4"]],npm:[["demo","3","4"]],brew:[["foo","1","2"]],snap:[["demo","","3"]]}' "$tmp/updated"
+if grep -Eq 'secret|hidden|fresh' "$cache"; then exit 1; fi
+FW_UPDATES='{"Devices":[]}' ./upd8.sh refresh | jq -e '.extra.firmware == "unsupported"'
+printf '%s\n' '#!/bin/sh' 'echo invalid' > "$tmp/bin/npm"
+FW_RC=1 ./upd8.sh refresh | jq -e '.extra.firmware == null and .extra.npm == null and (.extra.uv | length)==1'
+# Local reconciliation must only drop exact targets. The firmware and npm
+# probes fail, while uv and Snap match and mise is still on its old version.
+cat > "$tmp/bin/uv" <<'UV'
+#!/bin/bash
+[[ $* == 'tool list --offline --color never' ]] || exit 1
+echo 'demo v1.4'
+UV
+cat > "$tmp/bin/snap" <<'SNAP'
+#!/bin/bash
+[[ $1 == list ]] || exit 1
+echo 'Name Version Rev'
+echo 'demo 3 100'
+SNAP
+cat > "$tmp/bin/mise" <<'MISE'
+#!/bin/bash
+[[ $MISE_OFFLINE == 1 && $1 == ls ]] || exit 1
+echo '{"node":[{"version":"20.1","installed":true,"active":true}]}'
+MISE
+jq 'del(.fresh)' "$tmp/updated" > "$cache"
+./upd8.sh cached | jq -e '.extra.uv==[] and .extra.snap==[] and
+  .extra.mise[0][2]=="20.3" and .extra.npm[0][2]=="4" and .extra.firmware[0][2]=="2"'
+# Core mode must not invoke optional probes.
+cat > "$tmp/bin/fwupdmgr" <<'STUB'
+#!/bin/bash
+touch "$HOME/unwanted"
+STUB
+./upd8.sh refresh core | jq -e '.extra=={}'
+[[ ! -e $tmp/unwanted ]]
 echo PASS

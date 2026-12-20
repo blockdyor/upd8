@@ -10,7 +10,7 @@ jobs:
     container: archlinux:base@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
     steps:
       - name: Install distribution packages
-        run: pacman -Syu --noconfirm --needed git jq diffutils shellcheck gitleaks qt6-declarative quickshell
+        run: pacman -Syu --noconfirm --needed git jq diffutils shellcheck gitleaks qt6-declarative quickshell ttf-dejavu
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           path: plugin
@@ -35,8 +35,9 @@ jobs:
         working-directory: plugin
         run: |
           export PATH="$PWD/../runtime/bin:$PATH"
-          shellcheck upd8.sh tests/*.sh
+          shellcheck -x upd8.sh providers.sh tests/*.sh
           ln -s "$PWD/../runtime/shell" ../qs
           /usr/lib/qt6/bin/qmllint -W 0 -I .. BarWidget.qml
           omarchy-plugin-validate "$PWD"
           bash tests/check.sh
+          OMARCHY_PATH="$PWD/../runtime" bash tests/widget.sh
