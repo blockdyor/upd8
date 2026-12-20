@@ -33,7 +33,7 @@ Choose Classic, Flat, Vertical or Fine arrows and set the check schedule in the 
 
 ## Privacy and security
 
-No analytics, proxy service or unattended installs. Checks contact configured package sources and GitHub. Plugin checks use Git remote refs. A different tip counts as a change even if the histories diverge. Inspecting fetches code and shows commit subjects and diffs. Only GitHub HTTPS origins tracking an origin branch in the standard Omarchy plugin directory are supported. Non-Git folders are skipped.
+No analytics, proxy service or unattended installs. Checks contact configured package sources and GitHub. Arch checks use a separate database under `$XDG_CACHE_HOME/upd8/checkupdates` (usually `~/.cache/upd8/checkupdates`) so they can run alongside the Omarchy indicator. Plugin checks use Git remote refs. A different tip counts as a change even if the histories diverge. Inspecting fetches code and shows commit subjects and diffs. Only GitHub HTTPS origins tracking an origin branch in the standard Omarchy plugin directory are supported. Non-Git folders are skipped.
 
 upd8 refuses to apply its own updates. Other updaters can still change it. Review [the security model](SECURITY.md) before use.
 

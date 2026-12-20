@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-export HOME="$tmp" PATH="$tmp/bin:$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export XDG_CACHE_HOME="$tmp/test cache" HOME="$tmp" PATH="$tmp/bin:$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 dir="$tmp/.config/omarchy/plugins/test.plugin"
 mkdir -p "$tmp/bin" "$dir"
 git init -q -b main "$tmp/source"
@@ -25,7 +25,11 @@ if [[ " $* " == *" fetch "* || " $* " == *" ls-remote "* ]]; then
 fi
 exec /usr/bin/git "$@"
 GIT
-printf '#!/bin/bash\nexit 2\n' > "$tmp/bin/checkupdates"
+cat > "$tmp/bin/checkupdates" <<'CHECK'
+#!/usr/bin/env bash
+[[ $CHECKUPDATES_DB == "$XDG_CACHE_HOME/upd8/checkupdates" ]] || exit 1
+exit 2
+CHECK
 printf '#!/bin/bash\necho "<img src=bad>"\n' > "$tmp/bin/yay"
 printf '#!/bin/bash\nexit 1\n' > "$tmp/bin/flatpak"
 chmod +x "$tmp/bin/"*
@@ -99,4 +103,9 @@ kill -0 "$watcher"
 wait "$watcher"
 [[ -e $tmp/finished && ! -e $tmp/closed ]]
 if ./upd8.sh launch unknown; then exit 1; fi
+printf '#!/bin/bash\nexit 1\n' > "$tmp/bin/yay"
+export CHECKUPDATES_DB="$tmp/official"
+[[ $(./upd8.sh check) == "0 0 -1 -1" ]]
+printf '#!/bin/bash\necho offline >&2\nexit 1\n' > "$tmp/bin/yay"
+[[ $(./upd8.sh check) == "0 -1 -1 -1" ]]
 echo PASS

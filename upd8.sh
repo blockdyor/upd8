@@ -6,6 +6,20 @@ plugins="$HOME/.config/omarchy/plugins"
 shopt -s nullglob
 umask 077
 
+# yay -Qua exits 1 with no output when there are no AUR upgrades.
+# Keep diagnostics separate so a failed request never looks up to date.
+aur_count() (
+  local errors result rc
+  errors=$(mktemp) || { echo -1; return; }
+  trap 'rm -f -- "$errors"' EXIT
+  result=$(timeout 60 yay -Qua 2>"$errors" | awk 'NF { n++ } END { print n+0 }')
+  rc=$?
+  if ((rc == 0)); then echo "$result"
+  elif [[ $rc == 1 && $result == 0 && ! -s $errors ]]; then echo 0
+  else echo -1
+  fi
+)
+
 count() {
   local result rc
   result=$(timeout 60 "$@" 2>/dev/null | awk 'NF { n++ } END { print n+0 }')
@@ -125,7 +139,10 @@ launch() (
 case ${1:-} in
   launch) launch "${2:-}" ;;
   check)
-    printf '%s %s %s %s\n' "$(count checkupdates --nocolor)" "$(count yay -Qua)" \
+    # Omarchy's own indicator can start at the same time. Keep its temporary
+    # pacman database and lock independent of our refresh.
+    export CHECKUPDATES_DB="${XDG_CACHE_HOME:-$HOME/.cache}/upd8/checkupdates"
+    printf '%s %s %s %s\n' "$(count checkupdates --nocolor)" "$(aur_count)" \
       "$(count flatpak remote-ls --updates --columns=ref)" "$(check_plugins)"
     ;;
   review)
