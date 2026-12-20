@@ -14,6 +14,8 @@ omarchy plugin add https://github.com/blockdyor/upd8.git --enable
 
 ## Usage
 
+After upgrading from an earlier version, run `omarchy restart shell` if the old controls persist. A plugin reload alone can reuse cached QML.
+
 Left-click the arrows to see pending packages, versions and plugin revisions. Scroll for longer lists. Right-click the bar icon to check now. The icon color reflects the number of known updates, regardless of severity.
 
 | Known updates | Icon |
