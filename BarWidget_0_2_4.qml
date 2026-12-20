@@ -14,7 +14,7 @@ BarWidget {
   moduleName: "io.github.blockdyor.upd8"
   // Keep the version in the loaded component. Reading manifest.json would
   // report the new files even when the shell is still running older QML.
-  readonly property string widgetVersion: "0.2.3"
+  readonly property string widgetVersion: "0.2.4"
   Commons.ShellIpc {
     target: root.moduleName
     function version(): string { return root.widgetVersion }
@@ -155,8 +155,10 @@ BarWidget {
     scan.command = ["bash", root.script, automatic ? "scheduled" : "refresh", scope]
     scan.running = true
   }
+  // Setup is optional. It never counts as a pending firmware release.
+  readonly property bool offerFwupd: scope === "all" && extra.firmware === "missing"
   readonly property string plan: "sfpmunbaw".split("").filter(code =>
-    sources.some(s => s.action === code && s.rows.length > 0)).join("")
+    sources.some(s => s.action === code && s.rows.length > 0)).join("") + (offerFwupd ? "i" : "")
   // Local reconciliation never contacts an update source or resets the schedule.
   function reconcile() {
     if (!loaded || busy) return
@@ -630,7 +632,7 @@ BarWidget {
           focusable: true
           background: Util.alpha(Commons.Color.popups.text, 0.06)
           text: task.running ? tr.t("working") : "[ " + tr.t("update") + " ]"
-          tooltipText: tr.t("confirm")
+          tooltipText: tr.t(root.offerFwupd ? "setupHint" : "confirm")
           onClicked: root.launch()
         }
       }

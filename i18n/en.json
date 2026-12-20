@@ -10,7 +10,8 @@
   "unchecked": "Not checked",
   "arch": "Arch repositories",
   "firmware": "Firmware",
-  "missing": "fwupd not installed",
+  "missing": "Install fwupd via Review",
+  "setupHint": "Review updates or install fwupd to check supported devices.",
   "unsupported": "No supported devices",
   "check": "Check",
   "checkHint": "Check installed tools, repositories and firmware",
@@ -24,10 +25,10 @@
   "failed": "Terminal launch failed",
   "update": "Review",
   "github": "upd8 on GitHub",
-  "confirm": "Review and confirm in the terminal",
+  "confirm": "Review the plan in the terminal. Press Enter once to start.",
   "verifyHint": "Inspect checks and local source code",
-  "privacy": "Checks can reveal package names and your IP to providers. Review the local code and confirm each update command in the terminal.",
+  "privacy": "Checks can reveal package names and your IP to providers. Inspect the local code here. Review the plan in the terminal.",
   "files": "Open plugin folder",
   "back": "Back to updates",
-  "self": "Type y in the terminal to update upd8"
+  "self": "Updating upd8 reloads the bar"
 }

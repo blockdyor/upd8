@@ -40,7 +40,7 @@ case "${0##*/} $1" in
     else echo '{"dependencies":{"npm":{"version":"10.0.0"}}}'; fi ;;
   "npm update") touch "$HOME/npm-done" ;;
   "omarchy-notification-send "*) echo "$*" >> "$HOME/toasts" ;;
-  "omarchy-launch-floating-terminal-with-presentation "*) bash -c "$1" <<<$'y\ny' ;;
+  "omarchy-launch-floating-terminal-with-presentation "*) bash -c "$1" <<<'' > "$HOME/plan" ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -105,4 +105,7 @@ if ! grep -q TOOLS_PASS "$tmp/log" || grep -Eq 'FAILED|TypeError|ReferenceError|
 fi
 [[ -f $HOME/done && -f $HOME/npm-done && $(wc -l < "$HOME/toasts") == 1 ]]
 grep -q -- '--transient upd8 2 updates' "$HOME/toasts"
+[[ $(grep -c 'Enter to start' "$HOME/plan") == 1 ]]
+grep -Fxq '  uv tool upgrade --all' "$HOME/plan"
+grep -Fxq '  npm update --global' "$HOME/plan"
 grep TOOL "$tmp/log"

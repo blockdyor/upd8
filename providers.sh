@@ -78,7 +78,8 @@ outdated() {
 check_providers() (
   cd / || exit 1
   local key result
-  for key in firmware mise uv npm brew snap; do
+  if (( $# == 0 )); then set -- firmware mise uv npm brew snap; fi
+  for key in "$@"; do
     [[ $key == firmware ]] || command -v "$key" >/dev/null || continue
     if ! result=$(outdated "$key" 2>/dev/null | jq -enc --arg key "$key" '
         def clean: type == "string" and length <= 120 and (test("[[:cntrl:]\u0080-\u009f\u2028-\u202e\u2066-\u2069]")|not);
@@ -93,17 +94,35 @@ check_providers() (
   done
 )
 
-# Show fixed argv before execution. No argument is taken from a result row.
-review_command() {
-  printf '\n[upd8]  '
-  printf '%q ' "$@"
-  printf '\n'
-  local answer
-  read -r -p 'Run this command? [y/N] ' answer || return 1
-  if [[ $answer == y || $answer == Y ]]; then
-    "$@" || return $?
-    # A successful system update already included mise.
-    if [[ $1 == omarchy && $2 == update && $# == 2 ]]; then plan=${plan/m/}; fi
+# Preview and execute the same fixed argv. Never parse displayed text as code.
+step() {
+  local mode=$1
+  shift
+  if [[ $mode == run ]]; then
+    printf '\n[upd8] %s\n' "$*"
+    "$@"
+  else
+    printf '  %s\n' "$*"
+  fi
+}
+
+provider_commands() {
+  local plan=$1 mode=$2 install_efi=$3
+  if [[ $plan == *s* ]]; then step "$mode" omarchy update -y; fi
+  if [[ $plan == *f* ]]; then step "$mode" flatpak update --assumeyes; fi
+  # The Omarchy system update already runs mise.
+  if [[ $plan == *m* && $plan != *s* ]]; then step "$mode" mise upgrade --global --yes; fi
+  if [[ $plan == *u* ]]; then step "$mode" uv tool upgrade --all; fi
+  if [[ $plan == *n* ]]; then step "$mode" npm update --global; fi
+  if [[ $plan == *b* ]]; then step "$mode" brew upgrade; fi
+  if [[ $plan == *a* ]]; then step "$mode" snap refresh; fi
+  if [[ $plan == *w* ]]; then
+    # Match Omarchy's EFI setup when present at review time. Check already
+    # refreshed metadata. Keep device checks and defer reboot to the user.
+    if [[ $install_efi == true ]]; then
+      step "$mode" sudo install -D /usr/lib/fwupd/efi/fwupdx64.efi /boot/EFI/arch/fwupdx64.efi
+    fi
+    step "$mode" sudo fwupdmgr update --assume-yes --no-reboot-check --no-unreported-check --no-remote-check --no-metadata-check
   fi
 }
 

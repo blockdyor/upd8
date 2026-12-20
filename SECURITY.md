@@ -12,7 +12,11 @@ The cache under `$XDG_CACHE_HOME/upd8` (normally `~/.cache/upd8`) includes a sep
 
 ## Before updating
 
-A package manager can resolve a different transaction at update time. The review prompt approves the displayed command. It does not pin every package in the transaction or verify the publisher. In particular, `omarchy update` can run migrations, build AUR packages and upgrade mise tools. Review the system workflow and package sources before approving. Firmware has its own approval and may require a reboot. No provider output is interpreted as a shell command.
+Pressing Enter approves the entire displayed update plan, including plugin revisions and unattended package commands. Type `n` and press Enter to cancel. A closed input stream stops the session. A failure stops subsequent actions. Earlier changes remain installed.
+
+A package manager can resolve a different transaction at update time. Approval does not pin every package or verify the publisher. For example, `omarchy update -y` can run migrations, build AUR packages and upgrade mise tools. No provider output is interpreted as a shell command. System authentication and package manager policies still apply.
+
+When fwupd is missing, a mixed plan includes setup only if you type `i` and press Enter. For a setup-only plan, Enter installs fwupd. Setup contacts configured firmware remotes and checks devices. Firmware changes require a subsequent review. A firmware update plan covers all eligible devices at execution time. It can copy the fwupd EFI helper to the boot partition on Omarchy and runs fwupdmgr with `--assume-yes` and `--no-reboot-check`. Read vendor guidance and connect power before approving. You may need to reboot afterward.
 
 ## Plugin changes
 
@@ -22,6 +26,6 @@ The inspector offers a Git diff on demand and checks ancestry, file modes, the m
 
 A commit ID identifies content. It does not authenticate an author. This version does not verify signatures, detect malicious code, pin the initial origin of third-party plugins or inspect AUR build instructions. Git attributes can affect diffs. Binary content may be omitted. Skip any change you cannot verify independently. Never paste commands from a diff.
 
-Self-updates require a clean `main` branch tracking the official `https://github.com/blockdyor/upd8` repository on `origin/main`. upd8 checks that origin and branch before sending a query. Only one upd8 plugin review can run at a time. This lock does not cover other tools. The inspector also checks both Bash scripts for syntax errors. The terminal runs private copies of the original scripts for the rest of the session. Approving the displayed commit can immediately load the new plugin into the desktop shell. For upd8, this also authorizes one shell restart if reloading plugins fails to confirm the new version. The local version query reports only the widget version and does not authenticate the code. Verify the source independently before approving. Typing `y` approves only the displayed revision. Press Enter to skip. A package manager approval cannot authorize a plugin update.
+Self-updates require a clean `main` branch tracking the official `https://github.com/blockdyor/upd8` repository on `origin/main`. upd8 checks that origin and branch before sending a query. Only one upd8 session per cache directory can run at a time. This lock does not cover other tools. The inspector also checks both Bash scripts for syntax errors. The terminal runs private copies of the original scripts for the rest of the session. Approving the displayed commit can immediately load the new plugin into the desktop shell. For upd8, this also authorizes one shell restart if reloading plugins fails to confirm the new version. The local version query reports only the widget version and does not authenticate the code. Verify the source independently before approving.
 
 Report security problems privately through GitHub Security Advisories when enabled. Keep credentials and private logs out of public issues.

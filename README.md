@@ -17,7 +17,7 @@ omarchy plugin add https://github.com/blockdyor/upd8.git --enable
 
 **Upgrading from 0.2.0 or earlier?** Those versions stop at “Self-update disabled.” Run `omarchy plugin update io.github.blockdyor.upd8` once and review the changes before confirming. Starting with 0.2.1, upd8 can review and apply its own updates.
 
-**Upgrading from 0.2.1 or 0.2.2?** The installed version asks for the displayed 12-character commit prefix one last time. Starting with 0.2.3, type `y` and press Enter to approve.
+**Upgrading from 0.2.1 through 0.2.3?** The installed version handles this upgrade. Versions 0.2.1 and 0.2.2 ask for the displayed commit prefix. Version 0.2.3 asks for `y` per action. Once 0.2.4 is running, Enter starts the entire reviewed plan.
 
 The popup footer shows the running widget version. Each release uses a distinct QML filename so the shell can load it without reusing the previous widget. After a self-update, upd8 reloads the plugins and checks `omarchy-shell io.github.blockdyor.upd8 version`. If the bar still runs old code or cannot confirm the version, upd8 restarts the Omarchy shell once and checks again. For upgrades from older versions, run `omarchy restart shell` if the old controls persist. Existing settings and cached results carry over. Use **Check** to include newly supported sources.
 
@@ -26,22 +26,24 @@ The popup footer shows the running widget version. Each release uses a distinct 
 1. Left-click the arrows. Use the info icon beside the check mode to inspect the commands and open the local plugin folder. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
 2. Select **Check** or right-click the icon. Checks query the configured providers. A fresh check with pending updates sends one transient Omarchy notification showing the total. Cached reads and empty results stay silent.
 3. The prompt at the top shows the total across all checked sources. Sources with pending updates appear first. Rows show `↑` for pending updates and `!` for failed checks. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
-4. Choose **Review**. Plugin review comes first so a kernel reboot cannot interrupt it. Type `y` and press Enter to approve each plugin or package manager command. Press Enter alone to skip. Each command can affect more packages than the last check showed. A command failure stops the sequence.
+4. Choose **Review** to see the plugin revisions and commands in a terminal. Press **Enter once** to run the plan, or type `n` and press Enter to cancel. Use `d` to read plugin diffs first.
+
+upd8 applies reviewed plugins first, then runs the listed commands in order. It stops on the first failure. Package managers can resolve additional dependencies and updates. You may still need a password or a device interaction. Plan reboots for after the session finishes.
 
 The popup uses Omarchy’s theme and font. The tiny points in the [animated header](stars.gif) follow the tray icon color. They fade in place only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
 
 ## Coverage
 
-**Core only** checks Arch, AUR, Flatpak and Omarchy plugins. **All installed** also detects the listed tools on the shell’s PATH and reports whether firmware checks are available. It does not install missing checkers.
+**Core only** checks Arch, AUR, Flatpak and Omarchy plugins. **All installed** also detects the listed tools on the shell’s PATH and reports whether firmware checks are available. Checks never install tools. Review offers optional firmware setup if needed.
 
 | Source | Check | Action after approval |
 | --- | --- | --- |
-| Arch repositories | `checkupdates` in a separate database, including Omarchy and custom pacman repositories | `omarchy update` |
+| Arch repositories | `checkupdates` in a separate database, including Omarchy and custom pacman repositories | `omarchy update -y` |
 | AUR | `yay -Qua` | Same system update |
-| Flatpak | `flatpak remote-ls --updates` | `flatpak update` |
-| Omarchy plugins | GitHub HTTPS tracking branches via `git ls-remote` | Review each diff and approve a specific fast-forward |
-| Firmware | `fwupdmgr refresh` and `get-updates` against enabled remotes | Separate prompt for `omarchy update firmware` |
-| mise | `mise outdated --global` | `mise upgrade --global` unless the system update already ran |
+| Flatpak | `flatpak remote-ls --updates` | `flatpak update --assumeyes` |
+| Omarchy plugins | GitHub HTTPS tracking branches via `git ls-remote` | Fast-forward to the reviewed commits |
+| Firmware | `fwupdmgr refresh` and `get-updates` against enabled remotes | `sudo fwupdmgr update` with confirmation automated and reboot deferred |
+| mise | `mise outdated --global` | `mise upgrade --global --yes` unless the system update already ran |
 | uv tools | `uv tool list --outdated` | `uv tool upgrade --all` |
 | Global npm | `npm outdated --global`, using the wanted version | `npm update --global` |
 | Homebrew | `brew outdated` using available metadata, with auto-update disabled | `brew upgrade` |
@@ -51,9 +53,17 @@ The count shows pending updates. For npm, one top-level global package counts on
 
 Coverage depends on the installed tool versions, active runtimes, configured registries and vendor support. Project dependencies, containers, manually downloaded software and unlisted package managers are outside these checks. A successful system update can include AUR and mise even in Core only mode.
 
-[Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. **No supported devices** means fwupd found no supported devices in the available metadata. **Up to date** only covers the devices it can check. If needed, install `fwupd` separately with `omarchy pkg add fwupd`. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
+### Firmware setup
 
-The terminal shows each plugin’s repository, short commit IDs and change summary. Type `d` for the full commit IDs, recent commit subjects and text diff. You can then approve with `y` or skip with Enter. If the remote commit changes before approval, upd8 stops and asks you to review again. Treat diff content as untrusted. Binary changes need separate review. A failed review stops the package commands. Skipped updates stay pending.
+When the firmware row says **Install fwupd via Review**, open **Review**. If other updates are pending, type `i` and press Enter to include `omarchy pkg add fwupd`. Enter alone runs just the updates. If setup is the only action, Enter installs fwupd. Missing tools never increase the pending count.
+
+Setup checks firmware on any brand, including Lenovo. It refreshes metadata and lists any releases for the next review. It never flashes newly discovered firmware during setup.
+
+[Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. **No supported devices** means fwupd found no supported devices in the available metadata. **Up to date** only covers the devices it can check. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
+
+### Plugin review
+
+The terminal shows each plugin’s repository, short commit IDs and change summary. Type `d` for full commit IDs, recent subjects and text diffs. The plan appears again before you approve it. A changed remote tip, branch, origin or working tree stops installation of that plugin and all later actions. Treat diff content as untrusted. Binary changes need separate review. Cancelled updates stay pending.
 
 ## Privacy and settings
 
