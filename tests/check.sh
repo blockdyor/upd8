@@ -23,6 +23,9 @@ cat > "$tmp/bin/git" <<'GIT'
 #!/usr/bin/env bash
 if [[ " $* " == *" fetch "* || " $* " == *" ls-remote "* ]]; then
   if [[ -e $HOME/no-network ]]; then touch "$HOME/unexpected-network"; exit 1; fi
+  [[ $GIT_ASKPASS == /bin/false && $GIT_TERMINAL_PROMPT == 0 &&
+    " $* " == *" credential.helper= "* && " $* " == *" http.extraHeader= "* &&
+    " $* " == *" http.followRedirects=false "* ]] || exit 1
   export GIT_ALLOW_PROTOCOL=file
   exec /usr/bin/git -c "url.$HOME/source.insteadOf=https://github.com/example/plugin.git" \
     -c "url.$HOME/second-repo.insteadOf=https://github.com/example/second.git" \
@@ -175,6 +178,28 @@ jq '.time -= 43201' "$tmp/clean" > "$XDG_CACHE_HOME/upd8/results.json"
 ./upd8.sh refresh >/dev/null
 [[ $(wc -l < "$tmp/checks") == 3 ]]
 
+# Reject linked or oversized cache files before reading them, and never
+# let a stale snapshot claim to be a fresh check.
+(
+  safe="$tmp/cache safety/upd8"
+  mkdir -p "$safe"
+  echo untouched > "$tmp/sentinel"
+  ln -s "$tmp/sentinel" "$safe/scan.lock"
+  if XDG_CACHE_HOME="$tmp/cache safety" ./upd8.sh cached; then exit 1; fi
+  [[ $(<"$tmp/sentinel") == untouched ]]
+  rm "$safe/scan.lock"
+  ln -s "$tmp/sentinel" "$safe/results.json"
+  if XDG_CACHE_HOME="$tmp/cache safety" ./upd8.sh cached; then exit 1; fi
+  rm "$safe/results.json"
+  truncate -s 12582913 "$safe/results.json"
+  XDG_CACHE_HOME="$tmp/cache safety" ./upd8.sh cached | jq -e 'has("detected")'
+  jq '.fresh=true' "$tmp/clean" > "$safe/results.json"
+  XDG_CACHE_HOME="$tmp/cache safety" ./upd8.sh cached | jq -e 'has("detected")'
+  cat "$tmp/clean" "$tmp/clean" > "$safe/results.json"
+  XDG_CACHE_HOME="$tmp/cache safety" ./upd8.sh cached | jq -e 'has("detected")'
+  [[ $(stat -c %a "$safe") == 700 ]]
+)
+
 # Use fake package managers to test exact command routing and cancellation.
 cat > "$tmp/bin/omarchy" <<'SYSTEM'
 #!/usr/bin/env bash
@@ -209,16 +234,17 @@ PACMAN
 cat > "$tmp/bin/flatpak" <<'LOCAL'
 #!/usr/bin/env bash
 [[ $1 == list ]] || exit 1
-printf 'org.example.App\t2\n'
+printf 'org.example.App/x86_64/stable\t%s\n' "${ACTIVE:-abcd1234abcd}"
 LOCAL
 chmod +x "$tmp/bin/pacman" "$tmp/bin/flatpak"
 cache="$XDG_CACHE_HOME/upd8/results.json"
 jq -cn --arg hash "${next:0:12}" '{
   time: 12345, counts:[2,1,1,1],
-  packages:[["mise-bin 2026.12.12-1 → 2026.12.13-1","pending 1 → 2"],["aur-sample 2 → 3"],["org.example.App 2"]],
+  packages:[["mise-bin 2026.12.12-1 → 2026.12.13-1","pending 1 → 2"],["aur-sample 2 → 3"],["org.example.App/x86_64/stable abcd1234abcd 2"]],
   plugins:[["test.plugin","000000000000",$hash]]
 }' > "$cache"
-./upd8.sh cached > "$tmp/after"
+ACTIVE=abcd1234abce ./upd8.sh cached | jq -e '.counts[2]==1'
+./upd8.sh cached core > "$tmp/after"
 jq -e '.time==12345 and .counts==[1,0,0,0] and .packages==[["pending 1 → 2"],[],[]]' "$tmp/after"
 cmp "$cache" "$tmp/after"
 jq -cn '{time:12345,counts:[1,-1,0,0],packages:[["mise-bin 2026.12.12-1 → 2026.12.13-1"],[],[]],plugins:[]}' > "$cache"
@@ -233,10 +259,22 @@ cat > "$tmp/bin/sudo" <<'SUDO'
 echo "sudo $*" >> "$HOME/actions"
 SUDO
 chmod +x "$tmp/bin/sudo"
+cat > "$tmp/bin/fwupdmgr" <<'OFFERS'
+#!/bin/bash
+[[ $1 == get-updates ]] || exit 1
+id=private
+if [[ -f $HOME/change ]]; then
+  if [[ -f $HOME/seen ]]; then id=different; fi
+  touch "$HOME/seen"
+fi
+printf '{"Devices":[{"DeviceId":"%s","Name":"Device","Version":"1","Releases":[{"Version":"2"}]}]}\n' "$id"
+OFFERS
 : > "$tmp/actions"
 ./upd8.sh session munbaw <<<'' > "$tmp/full"
 [[ $(grep -c 'Enter to start' "$tmp/full") == 1 ]]
 grep -q 'Connect AC power' "$tmp/full"
+grep -q 'Firmware · Device  1 → 2' "$tmp/full"
+if grep -q 'private' "$tmp/full"; then exit 1; fi
 firmware='sudo fwupdmgr update --assume-yes --no-reboot-check --no-unreported-check --no-remote-check --no-metadata-check'
 grep -Fxq "  $firmware" "$tmp/full"
 [[ $(head -5 "$tmp/actions") == $'mise upgrade --global --yes\nuv tool upgrade --all\nnpm update --global\nbrew upgrade\nsnap refresh' ]]
@@ -249,12 +287,15 @@ sed -n 's/^  //p' "$tmp/full" | cmp - "$tmp/actions"
 : > "$tmp/actions"
 ./upd8.sh session smw <<<n
 if ./upd8.sh session w </dev/null; then exit 1; fi
+touch "$tmp/change"
+if ./upd8.sh session w <<<'' > "$tmp/changed"; then exit 1; fi
+grep -q 'Firmware offers changed' "$tmp/changed"
 [[ ! -s $tmp/actions ]]
 
 # No fwupdmgr on PATH, even on a CI host that has it installed. Firmware
 # setup is opt-in in a mixed plan, and never authorizes flashing a device.
 mkdir "$tmp/setup"
-for cmd in bash dirname mkdir flock cp jq timeout head wc mktemp mv rm; do
+for cmd in bash dirname mkdir flock cp jq timeout head wc mktemp mv rm cat chmod stat; do
   ln -s "$(command -v "$cmd")" "$tmp/setup/$cmd"
 done
 cat > "$tmp/setup/omarchy" <<'INSTALL'
@@ -276,7 +317,12 @@ case "$1" in
 esac
 DEVICE
 chmod +x "$tmp/setup/omarchy" "$tmp/device-mock"
-echo '{"time":12345,"extra":{"firmware":"missing","npm":[]}}' > "$cache"
+echo '{"time":12345,"counts":[0,0,0,0],"packages":[[],[],[]],"plugins":[],"extra":{"firmware":"missing","npm":[]}}' > "$cache"
+# A mixed plan must not silently become setup-only if a plugin has
+# already been updated elsewhere before the terminal opens.
+mkdir "$tmp/empty-home"
+HOME="$tmp/empty-home" PATH="$tmp/setup" ./upd8.sh session pi <<<''
+[[ ! -e $tmp/empty-home/actions ]]
 PATH="$tmp/setup" ./upd8.sh session i <<<n
 if PATH="$tmp/setup" ./upd8.sh session wi <<<i; then exit 1; fi
 [[ ! -s $tmp/actions ]]
@@ -323,7 +369,7 @@ exit 1
 NPM
 export FW_UPDATES='{"Devices":[{"Name":"System Firmware","Serial":"secret","Guid":["hidden"],"Version":"1","Releases":[{"Version":"2"},{"Version":"1.5"}]}]}'
 ./upd8.sh refresh > "$tmp/updated"
-jq -e '.fresh and .extra == {firmware:[["System Firmware","1","2"]],mise:[["node","20.1","20.3"]],uv:[["demo","1.2","1.4"]],npm:[["demo","3","4"]],brew:[["foo","1","2"]],snap:[["demo","","3"]]}' "$tmp/updated"
+jq -e '.fresh and .extra == {firmware:[["System Firmware","1","2"]],mise:[["node","20.1","20.3"]],uv:[["demo","1.2","1.4"]],npm:[["demo","3","4"]],brew:[["foo","1","2"]],snap:[["demo","","3 (rev 100)"]]}' "$tmp/updated"
 if grep -Eq 'secret|hidden|fresh' "$cache"; then exit 1; fi
 FW_UPDATES='{"Devices":[]}' ./upd8.sh refresh | jq -e '.extra.firmware == "unsupported"'
 printf '%s\n' '#!/bin/sh' 'echo invalid' > "$tmp/bin/npm"
@@ -355,6 +401,7 @@ cat > "$tmp/bin/fwupdmgr" <<'STUB'
 touch "$HOME/unwanted"
 STUB
 ./upd8.sh refresh core | jq -e '.extra=={}'
+./upd8.sh cached all | jq -e '.extra.firmware=="unchecked" and .extra.npm=="unchecked"'
 [[ ! -e $tmp/unwanted ]]
 # Reproduce the reboot case with upd8 as the sole pending plugin. Use the
 # installed scripts for launch and replace them with a new revision mid-session.
@@ -362,13 +409,23 @@ mv "$dir" "$tmp/other"
 dir="$tmp/.config/omarchy/plugins/io.github.blockdyor.upd8"
 cp manifest.json upd8.sh providers.sh "$tmp/source/"
 cp -R i18n "$tmp/source/"
+# Only the disposable test copy trusts this ephemeral signing key.
+export GNUPGHOME="$tmp/signing"
+mkdir -m 700 "$GNUPGHOME"
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key \
+  'upd8 test <fixture@example.org>' ed25519 sign 0
+fingerprint=$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr"{print $10;exit}')
+[[ $fingerprint =~ ^[A-F0-9]{40}$ ]]
+gpg --batch --armor --export "$fingerprint" > "$tmp/source/maintainer.asc"
+sed -i "s/local signer=[A-F0-9]\\{40\\}/local signer=$fingerprint/" "$tmp/source/upd8.sh"
+git -C "$tmp/source" config user.signingkey "$fingerprint"
 base=$(commit)
 git clone -q "$tmp/source" "$dir"
 git -C "$dir" remote set-url origin https://github.com/example/plugin.git
 cat > "$tmp/bin/omarchy-shell" <<'RELOAD'
 #!/bin/bash
 case "$*" in
-  "shell reloadPlugins") echo "$*" >> "$HOME/actions"; [[ ! -e $HOME/reload-failed ]] ;;
+  "shell reloadPlugins") [[ -z ${GIT_ALLOW_PROTOCOL:-} ]] || exit 1; echo "$*" >> "$HOME/actions"; [[ ! -e $HOME/reload-failed ]] ;;
   "io.github.blockdyor.upd8 version")
     if [[ -e $HOME/stale ]] && ! grep -q '^system restart shell$' "$HOME/actions"; then
       echo 0.1.4
@@ -382,7 +439,19 @@ chmod +x "$tmp/bin/omarchy-shell"
 : > "$tmp/actions"
 printf 'review → test\033[31m\u202e\n' >> "$tmp/source/file"
 echo '# new version' >> "$tmp/source/upd8.sh"
-target=$(commit)
+commit >/dev/null
+git -C "$dir" remote set-url origin https://github.com/blockdyor/upd8.git
+if "$dir/upd8.sh" session sp <<<'' > "$tmp/unsigned"; then exit 1; fi
+grep -q 'Could not verify the upd8 maintainer signature' "$tmp/unsigned"
+[[ $(head_id) == "$base" && ! -s $tmp/actions ]]
+git -C "$dir" remote set-url origin https://github.com/example/plugin.git
+git -C "$tmp/source" config commit.gpgsign true
+git -C "$tmp/source" switch -q -c signed
+echo '# signed' >> "$tmp/source/upd8.sh"
+commit >/dev/null
+git -C "$tmp/source" switch -q main
+git -C "$tmp/source" -c user.name=test -c user.email=test@example.org merge -q --no-gpg-sign --no-ff signed -m merge
+target=$(git -C "$tmp/source" rev-parse HEAD)
 prefix=${target:0:12}
 # A mismatched upd8 origin must never be queried, including during Check.
 touch "$tmp/no-network"
@@ -396,6 +465,7 @@ jq -cn --arg base "${base:0:12}" --arg tip "$prefix" '{
   plugins:[["io.github.blockdyor.upd8",$base,$tip]]}' > "$cache"
 "$dir/upd8.sh" session p <<<n > "$tmp/summary"
 grep -q 'Cancelled. No updates started' "$tmp/summary"
+grep -q 'Verified upd8 tree against signed commit' "$tmp/summary"
 grep -Fq "upd8 v$(jq -r .version manifest.json)" "$tmp/summary"
 grep -Fq "$prefix" "$tmp/summary"
 if grep -Eq 'diff --git|Type [0-9a-f]{12}|^Upstream ' "$tmp/summary"; then exit 1; fi
@@ -454,4 +524,15 @@ touch "$tmp/reload-failed"
 if MOCK_RC=1 "$dir/upd8.sh" session sp <<<y > "$tmp/unconfirmed"; then exit 1; fi
 grep -q 'Files installed' "$tmp/unconfirmed"
 [[ $(head_id) == "$final" && $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem restart shell' ]]
+# A merge with extra changes cannot borrow a signature from its second parent.
+git -C "$tmp/source" switch -q -c different
+echo '# proposed' >> "$tmp/source/upd8.sh"
+commit >/dev/null
+git -C "$tmp/source" switch -q main
+git -C "$tmp/source" -c user.name=test -c user.email=test@example.org merge --no-commit --no-ff different
+echo '# extra' >> "$tmp/source/upd8.sh"
+git -C "$tmp/source" -c user.name=test -c user.email=test@example.org commit -qam merge --no-gpg-sign
+if "$dir/upd8.sh" session p <<<'' > "$tmp/unmatched"; then exit 1; fi
+grep -q 'Could not verify' "$tmp/unmatched"
+[[ $(head_id) == "$final" ]]
 echo PASS

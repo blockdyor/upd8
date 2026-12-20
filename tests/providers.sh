@@ -40,7 +40,7 @@ echo '{"formulae":{},"casks":[]}' > "$tmp/brew.reply"
 echo 'sample v1 [latest: 2' > "$tmp/uv.reply"
 echo 'example 3 100 latest/stable publisher -' > "$tmp/snap.reply"
 check_providers | jq -se 'length == 6 and add == {
-  firmware:"unsupported",mise:null,npm:null,brew:null,uv:null,snap:[["example","","3"]]}'
+  firmware:"unsupported",mise:null,npm:null,brew:null,uv:null,snap:[["example","","3 (rev 100)"]]}'
 
 # An empty stdout with fwupd exit 2 still requires checking device support.
 : > "$tmp/updates"

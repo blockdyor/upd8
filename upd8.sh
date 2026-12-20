@@ -8,8 +8,9 @@ if [[ ${1:-} != launch && ${1:-} != session ]]; then
   export MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false MISE_YES=false
   umask 077
 fi
+plugin_root=$(cd -- "$(dirname "$0")" && pwd -P) || exit 1
 # shellcheck source=providers.sh
-source "$(dirname "$0")/providers.sh" || exit 1
+source "$plugin_root/providers.sh" || exit 1
 self=io.github.blockdyor.upd8
 plugins="$HOME/.config/omarchy/plugins"
 shopt -s nullglob
@@ -17,41 +18,74 @@ shopt -s nullglob
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/upd8"
 snapshot="$cache/results.json"
 
-# Keep diagnostics out of the list. A failed source is different from zero.
+# Cache files are private to the desktop user. Check the directory before
+# opening the lock, and never follow a link at a managed cache path.
+private_cache() {
+  [[ $cache == /* && ! -L $cache ]] || return 1
+  (umask 077; mkdir -p -- "$cache") || return 1
+  [[ -d $cache && -O $cache && ! -L $cache/checkupdates ]] || return 1
+  chmod 700 -- "$cache" || return 1
+  local path
+  for path in "$snapshot" "$cache/scan.lock"; do
+    [[ ! -L $path && ( ! -e $path || ( -f $path && -O $path ) ) ]] || return 1
+  done
+}
+
+scan_lock() {
+  private_cache || return 1
+  exec 9>>"$cache/scan.lock" || return 1
+  flock -w 120 9
+}
+
+valid_snapshot() {
+  [[ -s $snapshot && $(stat -c %s -- "$snapshot") -le 12582912 ]] || return 1
+  jq -se '
+    length == 1 and (.[0] |
+      type == "object" and (has("fresh") or has("detected") | not) and
+      (.time|type=="number" and .>0 and .<=now and .==floor) and
+      (.counts|type=="array" and length==4 and all(.[];type=="number" and .>=-1 and .<=100000 and .==floor)) and
+      (.packages|type=="array" and length==3 and all(.[];type=="array" and length<=5000 and
+        all(.[];type=="string" and length<=240))) and
+      (.plugins|type=="array" and length<=1000 and all(.[];type=="array" and length==3 and
+        all(.[];type=="string" and length<=255))) and
+      ((.extra // {})|type=="object" and (keys - ["firmware","mise","uv","npm","brew","snap"]|length)==0)
+    )' "$snapshot" >/dev/null 2>&1
+}
+
+# Keep only the presence of yay diagnostics. Bound both raw output and
+# record count before any response reaches the widget.
 packages() {
   local name=$1 rc
   shift
-  timeout -k 3 60 "$@" </dev/null 2>"$work/error" | awk 'NF { print substr($0,1,240); if (++n > 5000) exit 1 }' > "$work/$name"
+  probe "$@" 2>"$work/error" | awk 'NF { print substr($0,1,240); if (++n > 5000) exit 1 }' > "$work/$name"
   rc=$?
   if ((rc == 0)); then return; fi
-  if [[ $name == arch && $rc == 2 ]]; then return; fi
-  if [[ $name == aur && $rc == 1 && ! -s $work/aur && ! -s $work/error ]]; then return; fi
+  if [[ $name == arch && $rc == 2 && ! -s $work/$name ]]; then return; fi
+  if [[ $name == aur && $rc == 1 && ! -s $work/$name && ! -s $work/error ]]; then return; fi
   echo -1 > "$work/$name"
 }
 
 # Multiple bar instances can start together. Serialize and recheck freshness
 # inside the lock. Only an explicit refresh bypasses the 12-hour window.
 scan_updates() (
-  mkdir -p "$cache" || exit 1
-  exec 9>"$cache/scan.lock" || exit 1
-  flock 9 || exit 1
-  if [[ $1 == scheduled && -s $snapshot ]] &&
+  scan_lock || exit 1
+  if [[ $1 == scheduled ]] && valid_snapshot &&
       jq -e '(.time | type) == "number" and .time <= now and .time > now-43200 and (.counts|length) == 4' "$snapshot" >/dev/null; then
-    head -c 12582912 "$snapshot"
+    cat "$snapshot"
     exit
   fi
   work=$(mktemp -d "$cache/scan.XXXXXXXX") || exit 1
   trap 'rm -rf -- "$work"' EXIT
   export CHECKUPDATES_DB="$cache/checkupdates"
-  packages arch checkupdates --nocolor
-  packages aur yay -Qua
-  packages flatpak flatpak remote-ls --updates --columns=application,version
-  check_plugins > "$work/plugins"
+  packages arch checkupdates --nocolor 9>&-
+  packages aur yay -Qua 9>&-
+  packages flatpak flatpak remote-ls --updates --columns=ref,commit,version 9>&-
+  check_plugins 9>&- > "$work/plugins"
   : > "$work/extra"
-  if [[ ${2:-all} != core ]]; then check_providers > "$work/extra" || exit 1; fi
+  if [[ ${2:-all} != core ]]; then check_providers 9>&- > "$work/extra" || exit 1; fi
   jq -cn --slurpfile extra "$work/extra" --rawfile arch "$work/arch" --rawfile aur "$work/aur" \
       --rawfile flatpak "$work/flatpak" --rawfile plugins "$work/plugins" '
-    def rows: split("\n") | map(select(length>0) | gsub("[[:cntrl:]\u202a-\u202e\u2066-\u2069]";" ") | sub(" -> ";" → "));
+    def rows: split("\n") | map(select(length>0) | gsub("[[:cntrl:]\u0080-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]";" ") | sub(" -> ";" → "));
     [$arch,$aur,$flatpak] | map(rows) as $sources |
     ($plugins | rows | map(split(" "))) as $inventory |
     ($inventory | map(select(.[2] != "?" and .[1] != .[2]))) as $changed |
@@ -60,28 +94,41 @@ scan_updates() (
        [if any($inventory[]; .[2]=="?") then -1 else ($changed|length) end]),
      packages: ($sources|map(if .==["-1"] then [] else . end)),
      plugins: $inventory, extra: ($extra|add // {})}' > "$work/results" || exit 1
-  mv "$work/results" "$snapshot" || exit 1
+  [[ $(stat -c %s "$work/results") -le 12582912 ]] || exit 1
+  mv -T "$work/results" "$snapshot" || exit 1
   # Only the process that performed the check may notify. Never cache this flag.
   jq -c '.fresh = true' "$snapshot"
 )
+
+# Discover optional clients locally so changing scope shows the commands
+# before contacting any new registries. Do not write detection to the cache.
+detected_providers() {
+  local key
+  for key in firmware mise uv npm brew snap; do
+    [[ $key == firmware ]] || command -v "$key" >/dev/null || continue
+    echo "$key"
+  done | jq -Rcs 'split("\n") | map(select(length>0)) | map({key:.,value:"unchecked"}) | from_entries'
+}
+
+show_snapshot() {
+  if [[ $1 == core ]]; then cat "$snapshot"; return; fi
+  local detected
+  detected=$(detected_providers) || return 1
+  jq -c --argjson detected "$detected" '.extra = ($detected + (.extra // {}))' "$snapshot"
+}
 
 # Reconcile the previous network result with local state only. Never advance
 # its timestamp or treat a failed query as proof that an update succeeded.
 cached() (
   local repo previous object
   export GIT_NO_LAZY_FETCH=1
-  if [[ ! -s $snapshot ]]; then
-    # Show which sources a first manual check would contact before it runs.
-    for key in firmware mise uv npm brew snap; do
-      [[ $key == firmware ]] || command -v "$key" >/dev/null || continue
-      echo "$key"
-    done | jq -Rc -s '{detected: (split("\n") | map(select(length>0)) | map({key:.,value:"unchecked"}) | from_entries)}'
+  scan_lock || exit 1
+  if ! valid_snapshot; then
+    detected_providers | jq -c '{detected:.}'
     exit
   fi
-  exec 9>"$cache/scan.lock" || exit 1
-  flock 9 || exit 1
   if ! jq -e 'any(.counts[]; . > 0) or any(.plugins[]; .[1] != .[2]) or any(.extra[]?; type=="array" and length>0)' "$snapshot" >/dev/null; then
-    head -c 12582912 "$snapshot"
+    show_snapshot "${1:-all}"
     exit
   fi
   work=$(mktemp -d "$cache/local.XXXXXXXX") || exit 1
@@ -89,7 +136,7 @@ cached() (
   : > "$work/done"
 
   if jq -e '.counts[0] > 0 or .counts[1] > 0' "$snapshot" >/dev/null &&
-      [[ ! -e /var/lib/pacman/db.lck ]] && pacman -Q > "$work/local" 2>/dev/null; then
+      [[ ! -e /var/lib/pacman/db.lck ]] && timeout -k 3 30 pacman -Q 9>&- > "$work/local" 2>/dev/null; then
     # Compare only changed packages with Arch's version ordering.
     jq -r '.packages[:2][][]' "$snapshot" | awk '
       NR==FNR { installed[$1]=$2; next }
@@ -104,7 +151,12 @@ cached() (
   fi
   : > "$work/apps"
   if jq -e '.counts[2] > 0' "$snapshot" >/dev/null; then
-    flatpak list --columns=application,version 2>/dev/null | awk 'NF==2 {print $1, $2}' > "$work/apps" || : > "$work/apps"
+    # Display versions can be reused. Match the deployed commit of a
+    # unique ref and retain legacy or ambiguous offers until a fresh scan.
+    probe flatpak list --columns=ref,active 9>&- 2>/dev/null | awk -F '\t' '
+      {count[$1]++; active[$1]=$2}
+      END {for (ref in count) if (count[ref]==1 && ref~/\// && length(active[ref])>=12 &&
+        active[ref]~/^[0-9a-f]+$/) print ref,active[ref]}' > "$work/apps" || : > "$work/apps"
   fi
   : > "$work/heads"
   while read -r id previous tip; do
@@ -124,7 +176,7 @@ cached() (
   done < <(jq -r '.plugins[] | select(.[1]!=.[2]) | @tsv' "$snapshot")
 
   : > "$work/versions"
-  if [[ ${1:-all} != core ]]; then local_providers "$snapshot" > "$work/versions"; fi
+  if [[ ${1:-all} != core ]]; then local_providers "$snapshot" 9>&- > "$work/versions"; fi
   if [[ -s $work/done || -s $work/apps || -s $work/heads || -s $work/versions ]]; then
     jq -c --slurpfile versions "$work/versions" --rawfile completed "$work/done" --rawfile apps "$work/apps" --rawfile heads "$work/heads" '
       def remaining($list): ($list|split("\n")|INDEX(.)) as $seen |
@@ -138,24 +190,36 @@ cached() (
       .packages[0] |= remaining($completed) |
       .packages[1] |= remaining($completed) |
       ($apps|split("\n")|INDEX(.)) as $installed |
-      .packages[2] |= map(select($installed[.] == null)) |
+      .packages[2] |= map(select($installed[split(" ")[:2] | join(" ")] == null)) |
       ($heads|split("\n")|map(select(length>0) | split(" "))|INDEX(.[0])) as $updated |
       .plugins |= map(if $updated[.[0]] then [.[0], $updated[.[0]][1], $updated[.[0]][1]] else . end) |
       .counts = [range(3) as $i | if .counts[$i]<0 then -1 else (.packages[$i]|length) end] +
         [if .counts[3]<0 then -1 else ([.plugins[] | select(.[1]!=.[2])]|length) end]
     ' "$snapshot" > "$work/result" && mv "$work/result" "$snapshot"
   fi
-  head -c 12582912 "$snapshot"
+  show_snapshot "${1:-all}"
 )
 
 gitp() {
-  git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.version=2 -C "$dir" "$@"
+  GIT_NO_LAZY_FETCH=1 git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    -c protocol.version=2 -C "$dir" "$@"
+}
+
+# Public refs only. Never prompt for credentials, forward extra headers or
+# follow a redirect. Do not let a network command consume approval input.
+remote_git() {
+  local limit=$1
+  shift
+  GIT_ASKPASS=/bin/false GIT_TERMINAL_PROMPT=0 timeout -k 3 "$limit" env -u GIT_SSL_NO_VERIFY git -C "$dir" \
+    -c credential.helper= -c http.extraHeader= -c http.followRedirects=false \
+    -c http.sslVerify=true -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    -c fetch.fsckObjects=true -c fetch.recurseSubmodules=false "$@" </dev/null
 }
 
 # Read only the tracked ref. Do not fetch code during scheduled checks.
 remote_tip() {
   local ref=$1 line
-  line=$(timeout 15 git -C "$dir" -c credential.helper= -c http.followRedirects=false ls-remote --exit-code origin "$ref" 2>/dev/null) || return 1
+  line=$(remote_git 15 ls-remote --exit-code origin "$ref" 2>/dev/null) || return 1
   [[ ${line#*$'\t'} == "$ref" ]] || return 1
   tip=${line%%$'\t'*}
   [[ $tip =~ ^[0-9a-f]{40}$ ]]
@@ -163,7 +227,8 @@ remote_tip() {
 
 identify() {
   id=${dir##*/}
-  [[ $id =~ ^[a-zA-Z0-9._-]+$ && ! -L $dir ]] || return 1
+  [[ $id =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$ && ! -L $dir && ! -L $dir/.git ]] || return 1
+  [[ $(gitp rev-parse --show-toplevel) == "$(cd "$dir" && pwd -P)" ]] || return 1
   url=$(gitp remote get-url origin) || return 1
   [[ $url =~ ^https://github\.com/[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]] || return 1
   branch=$(gitp symbolic-ref --short HEAD) || return 1
@@ -176,7 +241,7 @@ identify() {
     echo 'Self-update requires the official upd8 repository on main.' >&2
     return 1
   fi
-  base=$(gitp rev-parse --verify HEAD) || return 1
+  base=$(gitp rev-parse --verify HEAD) && [[ $base =~ ^[0-9a-f]{40}$ ]] || return 1
   remote_tip "$ref"
 }
 
@@ -186,7 +251,7 @@ check_plugins() {
     [[ -e $dir/.git ]] || continue
     if identify 2>/dev/null; then
       printf '%s %s %s\n' "$id" "${base:0:12}" "${tip:0:12}"
-    elif [[ $id =~ ^[a-zA-Z0-9._-]+$ ]]; then
+    elif [[ $id =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$ ]]; then
       printf '%s ? ?\n' "$id"
     fi
   done
@@ -200,7 +265,7 @@ clean() {
 # Prefix untrusted lines and strip terminal and directional controls without
 # turning ordinary UTF-8 (including version arrows and icons) into byte escapes.
 review_output() {
-  jq -Rr '"  | " + (gsub("\t";"    ") | gsub("[[:cntrl:]\u0080-\u009f\u2028-\u202e\u2066-\u2069]";"<control>"))'
+  jq -Rr '"  | " + (gsub("\t";"    ") | gsub("[[:cntrl:]\u0080-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]";"<control>"))'
 }
 
 # reloadPlugins is asynchronous and can reuse cached QML. Check the version
@@ -226,6 +291,47 @@ refresh_widget() {
   return 1
 }
 
+# Only the already installed key can authorize a replacement. A hosting
+# service merge is acceptable when it carries exactly the signed tree.
+signed_by_maintainer() {
+  local status
+  status=$(gitp -c gpg.openpgp.program=/usr/bin/gpg -c gpg.program=/usr/bin/gpg \
+    -c gpg.ssh.program=/bin/false -c gpg.x509.program=/bin/false \
+    verify-commit --raw "$1" 2>&1) || return 1
+  awk -v pin="$signer" '
+    $1=="[GNUPG:]" && $2=="VALIDSIG" { valid++; if ($3==pin) matched=1 }
+    $1=="[GNUPG:]" && $2~/^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYREVOKED|KEYEXPIRED|SIGEXPIRED)$/ { bad=1 }
+    END { exit !(valid==1 && matched && !bad) }
+  ' <<<"$status"
+}
+
+verify_self() (
+  local signer=3A2DB34D4BD35CC748B39C4FDE1B2E67A76023A1
+  local previous_head=$1 candidate=$2 first signed extra parents merge_tree signed_tree
+  export GNUPGHOME="$staging/gnupg"
+  mkdir -m 700 "$GNUPGHOME"
+  printf '%s\n' no-auto-key-retrieve no-auto-check-trustdb > "$GNUPGHOME/gpg.conf"
+  /usr/bin/gpg --batch --no-autostart --import "$plugin_root/maintainer.asc" >/dev/null 2>&1 ||
+    { echo 'Cannot load the installed upd8 public key. Refusing.'; exit 1; }
+  if signed_by_maintainer "$candidate"; then
+    echo 'Verified upd8 maintainer signature.'
+    exit 0
+  fi
+  parents=$(gitp show -s --no-show-signature --format=%P "$candidate")
+  read -r first signed extra <<<"$parents"
+  if [[ -n $signed && -z $extra && $first != "$signed" ]] &&
+      gitp merge-base --is-ancestor "$previous_head" "$first" &&
+      gitp merge-base --is-ancestor "$first" "$signed" &&
+      merge_tree=$(gitp rev-parse --verify "$candidate^{tree}") &&
+      signed_tree=$(gitp rev-parse --verify "$signed^{tree}") && [[ $merge_tree == "$signed_tree" ]] &&
+      signed_by_maintainer "$signed"; then
+    printf 'Verified upd8 tree against signed commit %.12s.\n' "$signed"
+    exit 0
+  fi
+  echo 'Could not verify the upd8 maintainer signature. Refusing.'
+  exit 1
+)
+
 inspect() {
   local id url branch ref base tip target tree version='' file
   identify || { printf 'Unavailable or unsupported plugin: %q\n' "${dir##*/}"; exit 1; }
@@ -234,10 +340,11 @@ inspect() {
   target=$tip
   printf '%s  %s → %s\n' "$url" "${base:0:12}" "${target:0:12}"
   gitp status --short | review_output
-  timeout 60 git -C "$dir" -c credential.helper= -c http.followRedirects=false -c core.hooksPath=/dev/null fetch --quiet --no-tags \
+  remote_git 60 fetch --quiet --no-auto-maintenance --no-tags \
     --no-recurse-submodules origin "$ref" 2>&1 | review_output
   [[ $(gitp rev-parse FETCH_HEAD) == "$target" ]] || { echo 'Remote changed. Retry.'; exit 1; }
   gitp merge-base --is-ancestor "$base" "$target" || { echo 'Diverged history. Refusing.'; exit 1; }
+  if [[ $id == "$self" ]]; then verify_self "$base" "$target"; fi
   gitp diff "${diff_args[@]}" --shortstat "$base" "$target" | review_output
   clean || { echo 'Local changes or extra files. Refusing.'; exit 1; }
   tree=$(gitp ls-tree -r "$target")
@@ -258,6 +365,7 @@ inspect() {
     version=$(jq -er '.version | select(type=="string" and length>0 and length<=64
       and (test("[^a-zA-Z0-9.+_-]") | not))' "$tmp/stage/manifest.json") ||
       { echo 'Invalid upd8 version. Refusing.'; exit 1; }
+    [[ -s $tmp/stage/maintainer.asc ]] || { echo 'Missing upd8 public key. Refusing.'; exit 1; }
     for file in upd8.sh providers.sh; do
       if [[ ! -f $tmp/stage/$file ]] || ! bash -n "$tmp/stage/$file" 2>/dev/null; then
         echo "Missing or invalid $file. Refusing."
@@ -299,9 +407,7 @@ apply_plugin() {
   gitp merge --quiet --ff-only --no-edit --no-overwrite-ignore "$target" 2>&1 | review_output
   [[ $(gitp rev-parse --verify HEAD) == "$target" ]] || { echo 'Unexpected installed commit.'; exit 1; }
   if [[ $id == "$self" ]]; then
-    echo 'Refreshing the bar…'
-    # Do not let a newly started desktop shell inherit the review lock.
-    refresh_widget "${versions[$id]}" 8<&-
+    self_version=${versions[$id]}
   else
     printf 'Applied %s at %s.\n' "$id" "${target:0:12}"
   fi
@@ -321,16 +427,20 @@ review_plan() {
     trap 'rm -rf -- "$staging"' EXIT
     for dir in "$plugins"/*; do
       [[ -e $dir/.git ]] || continue
-      inspect
+      inspect 2> >(review_output >&2)
     done
     if (( ${#pending[@]} )); then
-      echo 'Plugins run as your user. Signatures are not verified.'
+      echo 'Plugins run as your user. Only upd8 signatures are verified.'
       hint=' · d for diffs'
     elif [[ $plan == p || $plan == pi ]]; then
       echo 'No pending plugin updates.'
-      plan=${plan/p/}
-      [[ -n $plan ]] || exit 0
+      # Never change Enter from updating plugins to installing optional tools.
+      exit 0
     fi
+  fi
+  if [[ $plan == *w* ]]; then
+    reviewed_firmware=$(firmware_plan) ||
+      { echo 'Cannot confirm pending firmware. Run Check again.'; exit 1; }
   fi
   if [[ $plan == i ]]; then
     start='Enter to install fwupd and check devices'
@@ -342,11 +452,12 @@ review_plan() {
     for id in "${pending[@]}"; do
       printf '  %s → %.12s\n' "$id" "${targets[$id]}"
     done
-    provider_commands "$plan" show "$install_efi"
+    provider_commands "$plan" show "$install_efi" "$reviewed_firmware"
     if [[ $plan == *[sfmunbaw]* ]]; then
       echo 'Package managers may also update dependencies or other packages.'
     fi
     if [[ $plan == *w* ]]; then
+      printf '%s\n' "$reviewed_firmware" | jq -r '.[] | "Firmware · \(.[1])  \(.[2]) → \(.[3])"'
       echo 'Firmware will update all eligible devices. Connect AC power. A reboot may be needed.'
     fi
     if [[ $plan == *i ]]; then
@@ -364,12 +475,15 @@ review_plan() {
         break ;;
       i) if [[ $plan == *i ]]; then setup=true; break; fi ;;
       n|no|q) echo 'Cancelled. No updates started.'; exit 0 ;;
-      d) if (( ${#pending[@]} )); then show_diffs; continue; fi ;;
+      d) if (( ${#pending[@]} )); then show_diffs 2> >(review_output >&2); continue; fi ;;
     esac
     echo 'Unrecognized answer. No updates started.'
     exit 1
   done
-  for id in "${pending[@]}"; do apply_plugin "$id"; done
+  for id in "${pending[@]}"; do
+    if [[ $id != "$self" ]]; then apply_plugin "$id" 2> >(review_output >&2); fi
+  done
+  if [[ -n ${targets[$self]:-} ]]; then apply_plugin "$self" 2> >(review_output >&2); fi
   umask "$saved_mask"
 }
 
@@ -382,9 +496,8 @@ setup_firmware() (
   export LC_ALL=C
   local result
   result=$(check_providers firmware)
-  exec 9>"$cache/scan.lock"
-  flock 9
-  if [[ -s $snapshot ]] && jq -e '.extra.firmware=="missing"' "$snapshot" >/dev/null; then
+  scan_lock
+  if valid_snapshot && jq -e '.extra.firmware=="missing"' "$snapshot" >/dev/null; then
     updated=$(mktemp "$cache/firmware.XXXXXXXX")
     trap 'rm -f -- "$updated"' EXIT
     jq -c --slurpfile result /dev/stdin '.extra.firmware=$result[0].firmware' "$snapshot" <<<"$result" > "$updated"
@@ -399,10 +512,10 @@ setup_firmware() (
 
 session() (
   set -e
-  local plan=$1 install_efi=false setup=false
+  local plan=$1 install_efi=false setup=false self_version="" reviewed_firmware=""
   valid_plan "$plan" || exit 2
   cd "$HOME"
-  (umask 077; mkdir -p "$cache")
+  private_cache
   exec 8<"$cache"
   flock -n 8 || { echo 'Update already in progress.'; exit 1; }
   if [[ -d /sys/firmware/efi && -f /usr/lib/fwupd/efi/fwupdx64.efi ]]; then install_efi=true; fi
@@ -413,7 +526,11 @@ session() (
   fi
   # A restarted shell or package manager must not inherit the session lock.
   review_plan
-  provider_commands "$plan" run "$install_efi" 8<&-
+  if [[ -n $self_version ]]; then
+    echo 'Refreshing the bar…'
+    refresh_widget "$self_version" 8<&-
+  fi
+  provider_commands "$plan" run "$install_efi" "$reviewed_firmware" 8<&-
   if [[ $setup == true ]]; then setup_firmware 8<&-; fi
 )
 
@@ -433,7 +550,7 @@ launch() (
   # when it replaces upd8 before the remaining package updates.
   script=$(realpath "$0")
   if [[ $1 == *p* ]]; then
-    cp -- "$script" "${script%/*}/providers.sh" "$work/"
+    cp -- "$script" "$plugin_root/providers.sh" "$plugin_root/maintainer.asc" "$work/"
     script="$work/upd8.sh"
   fi
   args=(bash "$script" session "$1")

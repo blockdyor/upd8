@@ -73,6 +73,10 @@ ShellRoot {
           break
         case 1:
           app.check(w.widgetVersion === "$(jq -r .version manifest.json)", "widget version matches manifest")
+          app.check(!w.validExtras({npm:[["name","1","2\u202e"]]}) && !w.validExtras({npm:[["","1","2"]]}),
+            "reject direction controls and incomplete tool records")
+          app.check(!w.validPlugin(["item","unknown","222222222222"]) && !w.validText("line\nbreak", 240),
+            "reject malformed plugin and package records")
           app.check(!w.testTwinkle.running, "closed header is idle")
           w.popupOpen = true
           break
