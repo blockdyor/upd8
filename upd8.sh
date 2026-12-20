@@ -10,6 +10,7 @@ if [[ ${1:-} != launch && ${1:-} != session ]]; then
 fi
 # shellcheck source=providers.sh
 source "$(dirname "$0")/providers.sh" || exit 1
+self=io.github.blockdyor.upd8
 plugins="$HOME/.config/omarchy/plugins"
 shopt -s nullglob
 
@@ -67,7 +68,8 @@ scan_updates() (
 # Reconcile the previous network result with local state only. Never advance
 # its timestamp or treat a failed query as proof that an update succeeded.
 cached() (
-  local repo
+  local repo previous object
+  export GIT_NO_LAZY_FETCH=1
   if [[ ! -s $snapshot ]]; then
     # Show which sources a first manual check would contact before it runs.
     for key in firmware mise uv npm brew snap; do
@@ -105,13 +107,21 @@ cached() (
     flatpak list --columns=application,version 2>/dev/null | awk 'NF==2 {print $1, $2}' > "$work/apps" || : > "$work/apps"
   fi
   : > "$work/heads"
-  while read -r id tip; do
+  while read -r id previous tip; do
     [[ $id =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $tip =~ ^[a-f0-9]{12}$ ]] || continue
     repo="$plugins/$id"
     [[ -e $repo/.git && ! -L $repo ]] || continue
     head=$(git -C "$repo" rev-parse --verify HEAD 2>/dev/null) || continue
-    if [[ ${head:0:12} == "$tip" ]]; then echo "$id" >> "$work/heads"; fi
-  done < <(jq -r '.plugins[] | select(.[1]!=.[2]) | [.[0],.[2]] | @tsv' "$snapshot")
+    # Review can approve a newer commit than the one in the last scan.
+    # Only clear a different tip if HEAD moved and contains that exact object.
+    if [[ ${head:0:12} != "$tip" ]]; then
+      [[ ${head:0:12} != "$previous" ]] || continue
+      object=$(git -C "$repo" rev-parse --disambiguate="$tip" 2>/dev/null) || continue
+      [[ $object =~ ^[a-f0-9]{40}$ ]] || continue
+      git -C "$repo" merge-base --is-ancestor "$object" "$head" 2>/dev/null || continue
+    fi
+    printf '%s %s\n' "$id" "${head:0:12}" >> "$work/heads"
+  done < <(jq -r '.plugins[] | select(.[1]!=.[2]) | @tsv' "$snapshot")
 
   : > "$work/versions"
   if [[ ${1:-all} != core ]]; then local_providers "$snapshot" > "$work/versions"; fi
@@ -129,8 +139,8 @@ cached() (
       .packages[1] |= remaining($completed) |
       ($apps|split("\n")|INDEX(.)) as $installed |
       .packages[2] |= map(select($installed[.] == null)) |
-      ($heads|split("\n")|INDEX(.)) as $updated |
-      .plugins |= map(if $updated[.[0]] then .[1]=.[2] else . end) |
+      ($heads|split("\n")|map(select(length>0) | split(" "))|INDEX(.[0])) as $updated |
+      .plugins |= map(if $updated[.[0]] then [.[0], $updated[.[0]][1], $updated[.[0]][1]] else . end) |
       .counts = [range(3) as $i | if .counts[$i]<0 then -1 else (.packages[$i]|length) end] +
         [if .counts[3]<0 then -1 else ([.plugins[] | select(.[1]!=.[2])]|length) end]
     ' "$snapshot" > "$work/result" && mv "$work/result" "$snapshot"
@@ -181,21 +191,57 @@ clean() {
   changes=$(gitp status --porcelain --ignored --untracked-files=normal) && [[ -z $changes ]]
 }
 
+# Prefix untrusted lines and strip terminal and directional controls without
+# turning ordinary UTF-8 (including version arrows and icons) into byte escapes.
+review_output() {
+  jq -Rr '"  | " + (gsub("\t";"    ") | gsub("[[:cntrl:]\u0080-\u009f\u2028-\u202e\u2066-\u2069]";"<control>"))'
+}
+
+# reloadPlugins is asynchronous and can reuse cached QML. Check the version
+# reported by the running widget before declaring a self-update complete.
+widget_ready() {
+  local running
+  for _ in {1..20}; do
+    sleep 0.2
+    if running=$(OMARCHY_SHELL_IPC_TIMEOUT=0.5s omarchy-shell "$self" version 2>/dev/null) &&
+        [[ $running == "$1" ]]; then
+      printf 'Bar is running upd8 v%s.\n' "$running"
+      return 0
+    fi
+  done
+  return 1
+}
+
+refresh_widget() {
+  if omarchy-shell shell reloadPlugins >/dev/null && widget_ready "$1"; then return 0; fi
+  echo 'Could not confirm the new widget. Restarting the Omarchy shell.'
+  if omarchy restart shell && widget_ready "$1"; then return 0; fi
+  echo 'Files installed, but the new widget could not be confirmed. Check the bar and run omarchy restart shell.'
+  return 1
+}
+
 inspect() (
   set -e
   printf '\n[upd8] %q\n' "${dir##*/}"
   identify || { echo 'Unavailable or unsupported origin / branch.'; exit 1; }
   printf '%s\nInstalled  %s\nUpstream   %s\n' "$url" "$base" "$tip"
-  gitp status --short | cat -v | sed 's/^/  | /'
+  gitp status --short | review_output
   [[ $base != "$tip" ]] || { echo "Up to date."; exit 0; }
+  if [[ $id == "$self" ]]; then
+    if [[ ${url%.git} != https://github.com/blockdyor/upd8 || $branch != main || $ref != refs/heads/main ]]; then
+      echo 'Self-update requires the official upd8 repository on main. Review this checkout manually.'
+      exit 1
+    fi
+    echo 'Updating upd8 reloads the bar and may restart the Omarchy shell.'
+  fi
   target=$tip
   timeout 60 git -C "$dir" -c credential.helper= -c http.followRedirects=false -c core.hooksPath=/dev/null fetch --quiet --no-tags \
-    --no-recurse-submodules origin "$ref" 2>&1 | cat -v | sed 's/^/  | /'
+    --no-recurse-submodules origin "$ref" 2>&1 | review_output
   [[ $(gitp rev-parse FETCH_HEAD) == "$target" ]] || { echo 'Remote changed. Retry.'; exit 1; }
   gitp merge-base --is-ancestor "$base" "$target" || { echo 'Diverged history. Refusing.'; exit 1; }
-  gitp log --no-show-signature --format='%h %s' "$base..$target" | cat -v | sed 's/^/  | /'
-  gitp diff --no-ext-diff --no-textconv --no-color --no-renames "$base" "$target" | cat -v | sed 's/^/  | /'
-  if [[ $id == io.github.blockdyor.upd8 ]]; then echo 'Self-update disabled.'; exit 0; fi
+  diff_args=(--no-ext-diff --no-textconv --no-color --no-renames)
+  gitp log -3 --no-show-signature --format='%h %s' "$base..$target" | cut -c1-120 | review_output
+  gitp diff "${diff_args[@]}" --stat=76,42,8 "$base" "$target" | review_output
   clean || { echo 'Local changes or extra files. Refusing.'; exit 1; }
   tree=$(gitp ls-tree -r "$target")
   if grep -qvE '^100(644|755) blob ' <<<"$tree"; then echo 'Unsupported file mode.'; exit 1; fi
@@ -208,15 +254,36 @@ inspect() (
   gitp checkout-index -a --prefix="$tmp/stage/"
   unset GIT_INDEX_FILE
   jq -e --arg id "$id" '.id == $id' "$tmp/stage/manifest.json" >/dev/null
-  omarchy-plugin-validate "$tmp/stage" 2>&1 | cat -v | sed 's/^/  | /'
-  printf '\nUnsandboxed code. No signature verification. Type %s to apply or Enter to skip: ' "${target:0:12}"
-  read -r answer
-  [[ $answer == "${target:0:12}" ]] || exit 0
+  omarchy-plugin-validate "$tmp/stage" 2>&1 | review_output
+  if [[ $id == "$self" ]]; then
+    version=$(jq -er '.version | select(type=="string" and length>0)' "$tmp/stage/manifest.json")
+    for file in upd8.sh providers.sh; do
+      if [[ ! -f $tmp/stage/$file ]] || ! bash -n "$tmp/stage/$file" 2>/dev/null; then
+        echo "Missing or invalid $file. Refusing."
+        exit 1
+      fi
+    done
+  fi
+  echo 'Unsandboxed code. Signatures are not verified.'
+  while true; do
+    printf 'Type %s to apply, d for the full diff, or Enter to skip: ' "${target:0:12}"
+    IFS= read -r answer || { echo 'Input closed. No update applied.'; exit 1; }
+    case $answer in
+      '') echo 'Skipped. Update still pending.'; exit 0 ;;
+      d|D) gitp diff "${diff_args[@]}" "$base" "$target" | review_output ;;
+      "${target:0:12}") break ;;
+      *) echo 'Commit ID did not match. No update applied.'; exit 1 ;;
+    esac
+  done
   oldurl=$url oldbase=$base oldref=$ref oldbranch=$branch
   identify && clean && [[ $url == "$oldurl" && $ref == "$oldref" && $branch == "$oldbranch" &&
     $base == "$oldbase" && $tip == "$target" ]] || { echo 'State changed. Refusing.'; exit 1; }
-  gitp merge --ff-only --no-edit "$target" 2>&1 | cat -v | sed 's/^/  | /'
-  echo 'Applied. Reload plugins if needed.'
+  gitp merge --quiet --ff-only --no-edit "$target" 2>&1 | review_output
+  [[ $(gitp rev-parse --verify HEAD) == "$target" ]] || { echo 'Unexpected installed commit.'; exit 1; }
+  printf 'Applied %s at %s.\n' "$id" "${target:0:12}"
+  if [[ $id == "$self" ]]; then
+    refresh_widget "$version"
+  fi
 )
 
 # System, Flatpak, plugins, mise, uv, npm, Homebrew, Snap, firmware.
@@ -229,9 +296,16 @@ valid_plan() {
 launch() (
   set -e
   valid_plan "$1" || exit 2
-  args=(bash "$0" session "$1")
   work=$(mktemp -d "${XDG_RUNTIME_DIR:?}/upd8.XXXXXXXX")
   trap 'rm -rf -- "$work"' EXIT
+  # Keep the running terminal session on the code it started with, even
+  # when it replaces upd8 before the remaining package manager prompts.
+  script=$(realpath "$0")
+  if [[ $1 == *p* ]]; then
+    cp -- "$script" "${script%/*}/providers.sh" "$work/"
+    script="$work/upd8.sh"
+  fi
+  args=(bash "$script" session "$1")
   # The positional parameters belong to the inner Bash process.
   # shellcheck disable=SC2016
   printf -v command '%q ' flock --close "$work/lock" bash -c \
@@ -257,9 +331,10 @@ case ${1:-} in
     # system update, so don't ask for a second mise update in that case.
     script=$(realpath "$0") || exit 1
     cd "$HOME" || exit 1
+    # Omarchy can offer to reboot during a kernel update.
+    if [[ $plan == *p* ]]; then bash "$script" review || exit $?; fi
     if [[ $plan == *s* ]]; then review_command omarchy update || exit $?; fi
     if [[ $plan == *f* ]]; then review_command flatpak update || exit $?; fi
-    if [[ $plan == *p* ]]; then bash "$script" review; fi
     if [[ $plan == *m* ]]; then review_command mise upgrade --global || exit $?; fi
     if [[ $plan == *u* ]]; then review_command uv tool upgrade --all || exit $?; fi
     if [[ $plan == *n* ]]; then review_command npm update --global || exit $?; fi
@@ -274,13 +349,18 @@ case ${1:-} in
   scheduled|refresh) scan_updates "$1" "${2:-all}" ;;
   check) scan_updates refresh | jq -r '.counts|join(" ")' ;;
   review)
+    review_rc=0
     for dir in "$plugins"/*; do
       [[ -e $dir/.git ]] || continue
       inspect
       # Keep inspect outside a conditional so Bash honors errexit during validation.
       # shellcheck disable=SC2181
-      if (( $? != 0 )); then echo 'Skipped.'; fi
+      if (( $? != 0 )); then
+        echo 'Plugin review failed. Check the message above.'
+        review_rc=1
+      fi
     done
+    exit "$review_rc"
     ;;
   *) echo 'Usage: upd8.sh check|cached|scheduled|refresh|review' >&2; exit 2 ;;
 esac

@@ -21,7 +21,8 @@ cat > "$tmp/bin/git" <<'GIT'
 #!/usr/bin/env bash
 if [[ " $* " == *" fetch "* || " $* " == *" ls-remote "* ]]; then
   export GIT_ALLOW_PROTOCOL=file
-  exec /usr/bin/git -c "url.$HOME/source.insteadOf=https://github.com/example/plugin.git" "$@"
+  exec /usr/bin/git -c "url.$HOME/source.insteadOf=https://github.com/example/plugin.git" \
+    -c "url.$HOME/source.insteadOf=https://github.com/blockdyor/upd8.git" "$@"
 fi
 exec /usr/bin/git "$@"
 GIT
@@ -55,10 +56,10 @@ echo 'example' > "$tmp/source/file"
 target=$(commit)
 [[ $(./upd8.sh check) == "0 1 -1 1" ]]
 head_id() { git -C "$dir" rev-parse HEAD; }
-./upd8.sh review <<<no
+if ./upd8.sh review <<<no; then exit 1; fi
 [[ $(head_id) == "$base" ]]
 touch "$dir/extra"
-./upd8.sh review <<<"${target:0:12}"
+if ./upd8.sh review <<<"${target:0:12}"; then exit 1; fi
 [[ $(head_id) == "$base" ]]
 rm "$dir/extra"
 mkfifo "$tmp/in"
@@ -70,7 +71,7 @@ grep -q 'Enter to skip' "$tmp/log" || { cat "$tmp/log"; exit 1; }
 echo 'more' >> "$tmp/source/file"
 next=$(commit)
 echo "${target:0:12}" >&3
-wait "$pid"
+if wait "$pid"; then exit 1; fi
 grep -q 'State changed' "$tmp/log"
 [[ $(head_id) == "$base" ]]
 ./upd8.sh review <<<"${next:0:12}"
@@ -80,7 +81,7 @@ grep -q 'State changed' "$tmp/log"
 refuse() {
   local candidate
   candidate=$(commit)
-  ./upd8.sh review <<<"${candidate:0:12}"
+  if ./upd8.sh review <<<"${candidate:0:12}"; then exit 1; fi
   [[ $(head_id) == "$next" ]]
 }
 ln -s file "$tmp/source/link"
@@ -270,4 +271,78 @@ touch "$HOME/unwanted"
 STUB
 ./upd8.sh refresh core | jq -e '.extra=={}'
 [[ ! -e $tmp/unwanted ]]
+# Reproduce the reboot case with upd8 as the sole pending plugin. Use the
+# installed scripts for launch and replace them with a new revision mid-session.
+mv "$dir" "$tmp/other"
+dir="$tmp/.config/omarchy/plugins/io.github.blockdyor.upd8"
+cp manifest.json upd8.sh providers.sh "$tmp/source/"
+cp -R i18n "$tmp/source/"
+base=$(commit)
+git clone -q "$tmp/source" "$dir"
+git -C "$dir" remote set-url origin https://github.com/example/plugin.git
+cat > "$tmp/bin/omarchy-shell" <<'RELOAD'
+#!/bin/bash
+case "$*" in
+  "shell reloadPlugins") echo "$*" >> "$HOME/actions" ;;
+  "io.github.blockdyor.upd8 version")
+    if [[ -e $HOME/stale ]] && ! grep -q '^system restart shell$' "$HOME/actions"; then
+      echo 0.1.4
+    else
+      jq -r .version "$HOME/.config/omarchy/plugins/io.github.blockdyor.upd8/manifest.json"
+    fi ;;
+  *) exit 1 ;;
+esac
+RELOAD
+chmod +x "$tmp/bin/omarchy-shell"
+: > "$tmp/actions"
+printf 'review → test\033[31m\u202e\n' >> "$tmp/source/file"
+echo '# new version' >> "$tmp/source/upd8.sh"
+target=$(commit)
+prefix=${target:0:12}
+if "$dir/upd8.sh" session p <<<"$prefix"; then exit 1; fi
+[[ $(head_id) == "$base" && ! -s $tmp/actions ]]
+git -C "$dir" remote set-url origin https://github.com/blockdyor/upd8.git
+jq -cn --arg base "${base:0:12}" --arg tip "$prefix" '{
+  time:12345,counts:[0,0,0,1],packages:[[],[],[]],
+  plugins:[["io.github.blockdyor.upd8",$base,$tip]]}' > "$cache"
+"$dir/upd8.sh" session p <<<'' > "$tmp/summary"
+grep -q 'Skipped. Update still pending' "$tmp/summary"
+if grep -q 'diff --git' "$tmp/summary"; then exit 1; fi
+"$dir/upd8.sh" session p <<<$'d\n' > "$tmp/detail"
+grep -q 'diff --git' "$tmp/detail"
+grep -Fq 'review → test<control>[31m<control>' "$tmp/detail"
+if grep -q $'\033' "$tmp/detail"; then exit 1; fi
+if "$dir/upd8.sh" session sp <<<$'y\ny'; then exit 1; fi
+[[ $(head_id) == "$base" && ! -s $tmp/actions ]]
+"$dir/upd8.sh" cached | jq -e '.counts[3]==1'
+cat > "$tmp/bin/omarchy-launch-floating-terminal-with-presentation" <<'LAUNCH'
+#!/bin/bash
+bash -c "$1" < "$HOME/answers"
+LAUNCH
+printf 'wrong\ny\n' > "$tmp/answers"
+rc=0
+"$dir/upd8.sh" launch sp || rc=$?
+[[ $rc == 3 && ! -s $tmp/actions ]]
+printf '%s\ny\n' "$prefix" > "$tmp/answers"
+"$dir/upd8.sh" launch sp
+[[ $(head_id) == "$target" ]]
+[[ $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem update' ]]
+"$dir/upd8.sh" cached | jq -e '.time==12345 and .counts==[0,0,0,0]'
+# If a newer upstream revision landed between Check and Review, the older
+# pending tip is already included. A missing object must stay pending.
+jq -cn --arg base "${base:0:12}" --arg tip "$prefix" '{
+  time:12345,counts:[0,0,0,1],packages:[[],[],[]],
+  plugins:[["io.github.blockdyor.upd8",$base,$tip]]}' > "$cache"
+echo '# another change' >> "$tmp/source/upd8.sh"
+newer=$(commit)
+# A successful IPC request can leave old QML loaded. Restart only then.
+: > "$tmp/actions"
+touch "$tmp/stale"
+"$dir/upd8.sh" session p <<<"${newer:0:12}"
+[[ $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem restart shell' ]]
+"$dir/upd8.sh" cached | jq -e --arg head "${newer:0:12}" \
+  '.time==12345 and .counts[3]==0 and .plugins[0][1:]==[$head,$head]'
+jq '.plugins[0][1:] = ["000000000000","111111111111"] | .counts[3]=1' "$cache" > "$tmp/missing"
+mv "$tmp/missing" "$cache"
+"$dir/upd8.sh" cached | jq -e '.counts[3]==1'
 echo PASS

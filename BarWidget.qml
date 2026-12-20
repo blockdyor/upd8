@@ -12,6 +12,13 @@ import qs.Ui
 BarWidget {
   id: root
   moduleName: "io.github.blockdyor.upd8"
+  // Keep the version in the loaded component. Reading manifest.json would
+  // report the new files even when the shell is still running older QML.
+  readonly property string widgetVersion: "0.2.1"
+  Commons.ShellIpc {
+    target: root.moduleName
+    function version(): string { return root.widgetVersion }
+  }
   implicitWidth: trigger.implicitWidth
   implicitHeight: trigger.implicitHeight
   property bool popupOpen: false
@@ -77,7 +84,7 @@ BarWidget {
   property var packages: [[], [], []]
   property var inventory: []
   property bool loaded: false
-  property bool launchFailed: false
+  property string taskFailure: ""
   readonly property var changes: inventory.filter(p => p[2] !== "?" && p[1] !== p[2])
 
   function updateCount(n) {
@@ -132,7 +139,7 @@ BarWidget {
   }
   function refresh(automatic = false) {
     if (offline || busy || !loaded) return
-    launchFailed = false
+    taskFailure = ""
     clock.stop()
     scan.command = ["bash", root.script, automatic ? "scheduled" : "refresh", scope]
     scan.running = true
@@ -160,7 +167,7 @@ BarWidget {
   }
   function launch() {
     if (offline || busy || !plan) return
-    launchFailed = false
+    taskFailure = ""
     close()
     task.command = ["bash", root.script, "launch", root.plan]
     task.running = true
@@ -169,8 +176,8 @@ BarWidget {
   Process {
     id: task
     onExited: function(exitCode, exitStatus) {
-      root.launchFailed = exitCode !== 0 && exitCode !== 3
-      if (root.launchFailed) root.popupOpen = true
+      root.taskFailure = exitCode === 0 ? "" : exitCode === 3 ? "sessionFailed" : "failed"
+      if (root.taskFailure) root.popupOpen = true
       Qt.callLater(() => {
         root.reconcile()
         root.schedule()
@@ -505,7 +512,12 @@ BarWidget {
           onClicked: root.verifying = false
         }
       }
-      LabelText { visible: root.launchFailed; text: tr.t("failed") }
+      LabelText {
+        Layout.fillWidth: true
+        visible: root.taskFailure !== ""
+        text: visible ? tr.t(root.taskFailure) : ""
+        wrapMode: Text.Wrap
+      }
       Item {
         Layout.fillWidth: true
         implicitHeight: Math.max(modeLabel.implicitHeight, info.implicitHeight)
@@ -553,20 +565,29 @@ BarWidget {
           onClicked: root.launch()
         }
       }
-      Button {
-        Layout.alignment: Qt.AlignLeft
-        iconText: ""
-        iconSize: Style.font.body
-        text: tr.t("github") + "  "
-        fontSize: Style.font.caption
-        horizontalPadding: Style.space(2)
-        verticalPadding: Style.space(1)
-        foreground: Util.alpha(Commons.Color.popups.text, hot || activeFocus ? 1 : 0.7)
-        tooltipText: "https://github.com/blockdyor/upd8"
-        focusable: true
-        onClicked: {
-          root.close()
-          Qt.openUrlExternally(tooltipText)
+      RowLayout {
+        Layout.fillWidth: true
+        Button {
+          Layout.alignment: Qt.AlignLeft
+          iconText: ""
+          iconSize: Style.font.body
+          text: tr.t("github") + "  "
+          fontSize: Style.font.caption
+          horizontalPadding: Style.space(2)
+          verticalPadding: Style.space(1)
+          foreground: Util.alpha(Commons.Color.popups.text, hot || activeFocus ? 1 : 0.7)
+          tooltipText: "https://github.com/blockdyor/upd8"
+          focusable: true
+          onClicked: {
+            root.close()
+            Qt.openUrlExternally(tooltipText)
+          }
+        }
+        Item { Layout.fillWidth: true }
+        LabelText {
+          text: "v" + root.widgetVersion
+          font.pixelSize: Style.font.caption
+          opacity: 0.7
         }
       }
     }

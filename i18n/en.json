@@ -17,6 +17,7 @@
   "updates": {"one": "%1 update", "other": "%1 updates"},
   "partial": "Incomplete",
   "current": "Up to date",
+  "sessionFailed": "Update failed. See the terminal for details.",
   "failed": "Terminal launch failed",
   "update": "Review",
   "github": "upd8 on GitHub",
@@ -25,5 +26,5 @@
   "privacy": "Checks can reveal package names and your IP to providers. Review the local code and confirm each update command in the terminal.",
   "files": "Open plugin folder",
   "back": "Back to updates",
-  "self": "Review only · self-update disabled"
+  "self": "Approve the upd8 commit in the terminal"
 }
