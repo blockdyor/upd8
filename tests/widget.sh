@@ -6,10 +6,11 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp"/{config,widget,bin,home,run}
+chmod 700 "$tmp/run"
 for file in "${OMARCHY_PATH:-/usr/share/omarchy}"/shell/*; do
   [[ $file == */shell.qml ]] || ln -s "$file" "$tmp/config/"
 done
-cp -r BarWidget.qml i18n "$tmp/widget"
+cp -R BarWidget.qml i18n "$tmp/widget"
 # Expose the private views in this copy only.
 sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger' "$tmp/widget/BarWidget.qml"
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CACHE_HOME="$tmp/home/.cache" XDG_CONFIG_HOME="$tmp/home/.config"
