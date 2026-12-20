@@ -1,0 +1,11 @@
+{
+  "check": "Cerca aggiornamenti",
+  "busy": "Verifica…",
+  "offline": "Offline",
+  "review": "Esamina plugin",
+  "system": "Sistema + AUR",
+  "plugins": "Plugin",
+  "unknown": "?  Fonte non disponibile",
+  "manual": "Manuale",
+  "auto": "Ogni 12 ore"
+}

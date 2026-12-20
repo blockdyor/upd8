@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.blockdyor.upd8",
+  "name": "upd8",
+  "author": "blockdyor",
+  "version": "0.1.0",
+  "license": "GPL-3.0-only",
+  "description": "Check Arch, AUR and Flatpak updates and inspect Omarchy plugin diffs before approving a commit.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {"barWidget": "BarWidget.qml"},
+  "barWidget": {
+    "displayName": "upd8",
+    "category": "System",
+    "description": "Review updates before installing.",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {"mode": "Manual"},
+    "schema": [
+      {"key":"mode","type":"enum","label":"Update checks","options":["Manual","Every 12 hours","Offline"],"defaultValue":"Manual"}
+    ]
+  }
+}

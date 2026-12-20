@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+export HOME="$tmp" PATH="$tmp/bin:$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+dir="$tmp/.config/omarchy/plugins/test.plugin"
+mkdir -p "$tmp/bin" "$dir"
+git init -q -b main "$tmp/source"
+cp BarWidget.qml "$tmp/source"
+sed 's/io.github.blockdyor.upd8/test.plugin/g' manifest.json > "$tmp/source/manifest.json"
+commit() {
+  git -C "$tmp/source" add .
+  git -C "$tmp/source" -c user.name=test -c user.email=test@example.org commit -qm test
+  git -C "$tmp/source" rev-parse HEAD
+}
+base=$(commit)
+git clone -q "$tmp/source" "$dir"
+git -C "$dir" remote set-url origin https://github.com/example/plugin.git
+cat > "$tmp/bin/git" <<'GIT'
+#!/usr/bin/env bash
+if [[ " $* " == *" fetch "* || " $* " == *" ls-remote "* ]]; then
+  export GIT_ALLOW_PROTOCOL=file
+  exec /usr/bin/git -c "url.$HOME/source.insteadOf=https://github.com/example/plugin.git" "$@"
+fi
+exec /usr/bin/git "$@"
+GIT
+printf '#!/bin/bash\nexit 2\n' > "$tmp/bin/checkupdates"
+printf '#!/bin/bash\necho "<img src=bad>"\n' > "$tmp/bin/yay"
+printf '#!/bin/bash\nexit 1\n' > "$tmp/bin/flatpak"
+chmod +x "$tmp/bin/"*
+[[ $(./upd8 check) == "0 1 -1 0" ]]
+echo 'example' > "$tmp/source/file"
+target=$(commit)
+[[ $(./upd8 check) == "0 1 -1 1" ]]
+head_id() { git -C "$dir" rev-parse HEAD; }
+./upd8 review <<<no
+[[ $(head_id) == "$base" ]]
+touch "$dir/extra"
+./upd8 review <<<"${target:0:12}"
+[[ $(head_id) == "$base" ]]
+rm "$dir/extra"
+mkfifo "$tmp/in"
+exec 3<>"$tmp/in"
+./upd8 review < "$tmp/in" > "$tmp/log" &
+pid=$!
+for i in {1..100}; do grep -q 'Enter to skip' "$tmp/log" && break; sleep .05; done
+grep -q 'Enter to skip' "$tmp/log" || { cat "$tmp/log"; exit 1; }
+echo 'more' >> "$tmp/source/file"
+next=$(commit)
+echo "${target:0:12}" >&3
+wait "$pid"
+grep -q 'State changed' "$tmp/log"
+[[ $(head_id) == "$base" ]]
+./upd8 review <<<"${next:0:12}"
+[[ $(head_id) == "$next" ]]
+echo PASS

@@ -1,0 +1,11 @@
+{
+  "check": "Check for updates",
+  "busy": "Checking…",
+  "offline": "Offline",
+  "review": "Inspect plugins",
+  "system": "System + AUR",
+  "plugins": "Plugins",
+  "unknown": "?  Source unavailable",
+  "manual": "Manual",
+  "auto": "Every 12 hours"
+}
