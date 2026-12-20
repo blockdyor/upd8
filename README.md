@@ -23,7 +23,7 @@ Left-click the arrows to open the panel. Right-click to check for updates. A das
 | 5–9 | Orange |
 | 10+ | Red |
 
-The tooltip identifies incomplete checks. The time records the last check attempt. Refresh after installing.
+The tooltip identifies incomplete checks. The time records the last check attempt. Checks and update sessions launched through upd8 spin the arrows unless reduced motion is enabled. A completed session triggers another check unless offline.
 
 - **System + AUR** opens `omarchy update` in a terminal. Omarchy controls the system upgrade.
 - **Flatpak** opens `flatpak update` with its normal prompts.
@@ -39,7 +39,7 @@ upd8 refuses to apply its own updates. Other updaters can still change it. Revie
 
 ## Dependencies
 
-Omarchy with Quickshell bar plugins, Bash, Git, jq, GNU coreutils, sed, grep and awk. Package counts use checkupdates (pacman-contrib), yay and Flatpak. Missing providers show as unavailable. English and Italian are included.
+Omarchy with Quickshell bar plugins, Bash, Git, jq, GNU coreutils, flock (util-linux), sed, grep and awk. Package counts use checkupdates (pacman-contrib), yay and Flatpak. Missing providers show as unavailable. English and Italian are included.
 
 ## Remove
 

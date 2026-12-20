@@ -72,4 +72,31 @@ echo change >> "$tmp/source/file"
 git -C "$dir" remote set-url origin https://example.invalid/other.git
 [[ $(./upd8.sh check) == "0 1 -1 -1" ]]
 refuse
+
+# Simulate a detached terminal that outlives the update command.
+export XDG_RUNTIME_DIR="$tmp/runtime with spaces"
+mkdir "$XDG_RUNTIME_DIR"
+cat > "$tmp/bin/omarchy-launch-floating-terminal-with-presentation" <<'LAUNCH'
+#!/usr/bin/env bash
+bash -c "$1"
+touch "$HOME/done"
+sleep 2
+[[ ! -d $HOME ]] || touch "$HOME/closed"
+LAUNCH
+cat > "$tmp/bin/flatpak" <<'FLATPAK'
+#!/usr/bin/env bash
+[[ $1 == update ]] || exit 1
+touch "$HOME/active"
+sleep 0.4
+touch "$HOME/finished"
+FLATPAK
+chmod +x "$tmp/bin/"*
+./upd8.sh launch flatpak &
+watcher=$!
+for _ in {1..100}; do [[ -e $tmp/active ]] && break; sleep .02; done
+[[ -e $tmp/active ]]
+kill -0 "$watcher"
+wait "$watcher"
+[[ -e $tmp/finished && ! -e $tmp/closed ]]
+if ./upd8.sh launch unknown; then exit 1; fi
 echo PASS

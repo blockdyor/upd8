@@ -28,19 +28,28 @@ BarWidget {
   readonly property bool partial: counts.includes(-1)
   readonly property string script: decodeURIComponent(Qt.resolvedUrl("upd8.sh").toString().slice(7))
 
-  readonly property string summary: scan.running ? tr.t("busy")
+  readonly property bool busy: scan.running || task.running
+  readonly property string summary: task.running ? tr.t("working") : scan.running ? tr.t("busy")
     : !counts.length ? tr.t("unchecked")
     : counts.every(n => n < 0) ? tr.t("unknown")
     : tr.t("total") + " " + total + (partial ? "  ·  " + tr.t("partial") : "")
 
   function close() { popupOpen = false }
   function refresh() {
-    if (!offline && !scan.running) scan.running = true
+    if (!offline && !busy) scan.running = true
   }
   function launch(action) {
-    if (offline || !bar || scan.running) return
+    if (offline || busy) return
     close()
-    bar.run("omarchy-launch-floating-terminal-with-presentation " + action) // qmllint disable missing-property
+    task.command = ["bash", root.script, "launch", action]
+    task.running = true
+  }
+
+  Process {
+    id: task
+    onExited: function(exitCode, exitStatus) {
+      if (exitCode === 0) Qt.callLater(root.refresh)
+    }
   }
 
   Commons.Translations { id: tr; directory: Qt.resolvedUrl("i18n") }
@@ -68,6 +77,65 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     text: root.symbol
+    textRotation: motion.angle
+    // Avoid a flash for checks that complete immediately.
+    Timer {
+      id: startDelay
+      interval: Style.duration(120)
+      onTriggered: motion.ready = root.busy
+    }
+    Connections {
+      target: root
+      function onBusyChanged() {
+        if (root.busy) startDelay.restart()
+        else {
+          startDelay.stop()
+          motion.ready = false
+        }
+      }
+    }
+    FrameAnimation {
+      id: motion
+      // Only rotate the optically centered glyph. The hit area stays fixed.
+      property real angle: 0
+      property real speed: 0
+      property real remaining: 0
+      property real coast: 0
+      property real stopTime: 0
+      property real startAngle: 0
+      property bool ready: false
+      readonly property bool spinning: ready && !Style.reduceMotion
+      running: spinning || remaining > 0
+      onSpinningChanged: {
+        if (spinning) {
+          remaining = 0
+        } else if (Style.reduceMotion || !speed) {
+          angle = speed = remaining = 0
+        } else {
+          // Both arrows are identical after a half turn. Land on the next pair.
+          coast = 180 - angle % 180
+          startAngle = angle
+          stopTime = Math.min(Style.duration(580) / 1000, 2 * coast / speed)
+          remaining = 1
+        }
+      }
+      onTriggered: {
+        const dt = Math.min(frameTime, 0.05)
+        if (Style.reduceMotion) {
+          angle = speed = remaining = 0
+        } else if (spinning) {
+          speed += (360 - speed) * (1 - Math.exp(-dt / 0.07))
+          angle = (angle + speed * dt) % 360
+        } else {
+          // Match the incoming angular speed, then coast to zero without snapping.
+          remaining = Math.max(0, remaining - dt / stopTime)
+          const t = 1 - remaining
+          angle = startAngle + coast * t * t * (3 - 2 * t)
+            + speed * stopTime * t * remaining * remaining
+          if (!remaining) angle = speed = 0
+        }
+      }
+    }
     active: root.total > 0
     readonly property bool darkBar: foreground.hslLightness > 0.5
     activeColor: root.total >= 10 ? (darkBar ? "#ff636d" : "#b91435")
@@ -146,33 +214,33 @@ BarWidget {
       Button {
         width: parent.width
         bordered: true
-        enabled: !root.offline && !scan.running
+        enabled: !root.offline && !root.busy
         text: tr.t(scan.running ? "busy" : "check")
         onClicked: root.refresh()
       }
       Row {
         width: parent.width
         spacing: Style.space(6)
-        enabled: !root.offline && !scan.running
+        enabled: !root.offline && !root.busy
         Button {
           width: (parent.width - parent.spacing) / 2
           bordered: true
           text: tr.t("system")
-          onClicked: root.launch("omarchy update")
+          onClicked: root.launch("system")
         }
         Button {
           width: (parent.width - parent.spacing) / 2
           bordered: true
           text: "Flatpak"
-          onClicked: root.launch("flatpak update")
+          onClicked: root.launch("flatpak")
         }
       }
       Button {
         width: parent.width
         bordered: true
-        enabled: !root.offline && !scan.running
+        enabled: !root.offline && !root.busy
         text: tr.t("review")
-        onClicked: root.launch("bash '\"$HOME/.config/omarchy/plugins/io.github.blockdyor.upd8/upd8.sh\"' review")
+        onClicked: root.launch("review")
       }
     }
   }

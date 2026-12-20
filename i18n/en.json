@@ -1,4 +1,5 @@
 {
+  "working": "Update session active",
   "check": "Check for updates",
   "busy": "Checking…",
   "offline": "Offline",

@@ -95,7 +95,35 @@ inspect() (
   echo 'Applied. Reload plugins if needed.'
 )
 
+# The terminal detaches. Hold a lock only while its command is running,
+# excluding the terminal's final "press any key" prompt.
+launch() (
+  set -e
+  case $1 in
+    system) args=(omarchy update) ;;
+    flatpak) args=(flatpak update) ;;
+    review) args=(bash "$0" review) ;;
+    *) exit 2 ;;
+  esac
+  work=$(mktemp -d "${XDG_RUNTIME_DIR:?}/upd8.XXXXXXXX")
+  trap 'rm -rf -- "$work"' EXIT
+  # The positional parameters belong to the inner Bash process.
+  # shellcheck disable=SC2016
+  printf -v command '%q ' flock --close "$work/lock" bash -c \
+    'touch "$1/started" && shift && exec "$@"' upd8 "$work" "${args[@]}"
+  omarchy-launch-floating-terminal-with-presentation "$command" </dev/null >/dev/null 2>&1 &
+  for _ in {1..300}; do
+    if [[ -e $work/started ]]; then
+      flock "$work/lock" true
+      exit 0
+    fi
+    sleep 0.1
+  done
+  exit 1
+)
+
 case ${1:-} in
+  launch) launch "${2:-}" ;;
   check)
     printf '%s %s %s %s\n' "$(count checkupdates --nocolor)" "$(count yay -Qua)" \
       "$(count flatpak remote-ls --updates --columns=ref)" "$(check_plugins)"
