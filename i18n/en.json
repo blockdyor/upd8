@@ -18,6 +18,8 @@
   "updates": {"one": "%1 update", "other": "%1 updates"},
   "partial": "Incomplete",
   "current": "Up to date",
+  "nonePending": "0 pending",
+  "globalNpm": "npm (global)",
   "sessionFailed": "Update failed. See the terminal for details.",
   "failed": "Terminal launch failed",
   "update": "Review",
@@ -27,5 +29,5 @@
   "privacy": "Checks can reveal package names and your IP to providers. Review the local code and confirm each update command in the terminal.",
   "files": "Open plugin folder",
   "back": "Back to updates",
-  "self": "Approve the upd8 commit in the terminal"
+  "self": "Type y in the terminal to update upd8"
 }

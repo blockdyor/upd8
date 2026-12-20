@@ -37,8 +37,10 @@ jobs:
           export PATH="$PWD/../runtime/bin:$PATH"
           shellcheck -x upd8.sh providers.sh tests/*.sh
           ln -s "$PWD/../runtime/shell" ../qs
-          /usr/lib/qt6/bin/qmllint -W 0 -I .. BarWidget.qml
+          /usr/lib/qt6/bin/qmllint -W 0 -I .. BarWidget_*.qml
           omarchy-plugin-validate "$PWD"
           bash tests/check.sh
           bash tests/providers.sh
-          OMARCHY_PATH="$PWD/../runtime" bash tests/widget.sh
+          export OMARCHY_PATH="$PWD/../runtime"
+          bash tests/widget.sh
+          bash tests/tools-widget.sh

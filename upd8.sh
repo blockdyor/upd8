@@ -220,7 +220,7 @@ widget_ready() {
 
 refresh_widget() {
   if omarchy-shell shell reloadPlugins >/dev/null && widget_ready "$1"; then return 0; fi
-  echo 'Could not confirm the new widget. Restarting the Omarchy shell.'
+  echo 'Restarting the Omarchy shell to load the new widget…'
   if omarchy restart shell && widget_ready "$1"; then return 0; fi
   echo 'Files installed, but the new widget could not be confirmed. Check the bar and run omarchy restart shell.'
   return 1
@@ -230,20 +230,16 @@ inspect() (
   set -e
   printf '\n[upd8] %q\n' "${dir##*/}"
   identify || { echo 'Unavailable or unsupported origin / branch.'; exit 1; }
-  printf '%s\nInstalled  %s\nUpstream   %s\n' "$url" "$base" "$tip"
-  gitp status --short | review_output
   [[ $base != "$tip" ]] || { echo "Up to date."; exit 0; }
-  if [[ $id == "$self" ]]; then
-    echo 'Updating upd8 reloads the bar and may restart the Omarchy shell.'
-  fi
   target=$tip
+  printf '%s  %s → %s\n' "$url" "${base:0:12}" "${target:0:12}"
+  gitp status --short | review_output
   timeout 60 git -C "$dir" -c credential.helper= -c http.followRedirects=false -c core.hooksPath=/dev/null fetch --quiet --no-tags \
     --no-recurse-submodules origin "$ref" 2>&1 | review_output
   [[ $(gitp rev-parse FETCH_HEAD) == "$target" ]] || { echo 'Remote changed. Retry.'; exit 1; }
   gitp merge-base --is-ancestor "$base" "$target" || { echo 'Diverged history. Refusing.'; exit 1; }
   diff_args=(--no-ext-diff --no-textconv --no-color --no-renames)
-  gitp log -3 --no-show-signature --format='%h %s' "$base..$target" | cut -c1-120 | review_output
-  gitp diff "${diff_args[@]}" --stat=76,42,8 "$base" "$target" | review_output
+  gitp diff "${diff_args[@]}" --shortstat "$base" "$target" | review_output
   clean || { echo 'Local changes or extra files. Refusing.'; exit 1; }
   tree=$(gitp ls-tree -r "$target")
   if grep -qvE '^100(644|755) blob ' <<<"$tree"; then echo 'Unsupported file mode.'; exit 1; fi
@@ -258,6 +254,7 @@ inspect() (
   jq -se --arg id "$id" 'length == 1 and .[0].id == $id' "$tmp/stage/manifest.json" >/dev/null 2>&1 ||
     { echo 'Invalid manifest or plugin ID mismatch. Refusing.'; exit 1; }
   omarchy-plugin-validate "$tmp/stage" 2>&1 | review_output
+  label=$id
   if [[ $id == "$self" ]]; then
     # Only a short, printable version label may be echoed from the IPC query.
     version=$(jq -er '.version | select(type=="string" and length>0 and length<=64
@@ -269,16 +266,23 @@ inspect() (
         exit 1
       fi
     done
+    label="upd8 to v$version"
+    echo 'The bar will reload. Omarchy may restart the shell.'
   fi
-  echo 'Unsandboxed code. Signatures are not verified.'
+  echo 'Plugins run as your user. Signatures are not verified.'
+  # Approval applies only to the pinned target, even after viewing the diff.
   while true; do
-    printf 'Type %s to apply, d for the full diff, or Enter to skip: ' "${target:0:12}"
+    printf 'Update %s? [y/N] (d for diff) ' "$label"
     IFS= read -r answer || { echo 'Input closed. No update applied.'; exit 1; }
-    case $answer in
-      '') echo 'Skipped. Update still pending.'; exit 0 ;;
-      d|D) gitp diff "${diff_args[@]}" "$base" "$target" | review_output ;;
-      "${target:0:12}") break ;;
-      *) echo 'Commit ID did not match. No update applied.'; exit 1 ;;
+    case ${answer,,} in
+      y|yes) break ;;
+      ''|n|no) echo 'Skipped. Update still pending.'; exit 0 ;;
+      d)
+        printf '\nInstalled  %s\nUpstream   %s\n' "$base" "$target"
+        gitp log -3 --no-show-signature --format='%h %s' "$base..$target" | cut -c1-120 | review_output
+        gitp diff "${diff_args[@]}" "$base" "$target" | review_output
+        ;;
+      *) echo 'Unrecognized answer. No update applied.'; exit 1 ;;
     esac
   done
   oldurl=$url oldbase=$base oldref=$ref oldbranch=$branch
@@ -286,10 +290,12 @@ inspect() (
     $base == "$oldbase" && $tip == "$target" ]] || { echo 'State changed. Refusing.'; exit 1; }
   gitp merge --quiet --ff-only --no-edit --no-overwrite-ignore "$target" 2>&1 | review_output
   [[ $(gitp rev-parse --verify HEAD) == "$target" ]] || { echo 'Unexpected installed commit.'; exit 1; }
-  printf 'Applied %s at %s.\n' "$id" "${target:0:12}"
   if [[ $id == "$self" ]]; then
+    echo 'Refreshing the bar…'
     # Do not let a newly started desktop shell inherit the review lock.
     refresh_widget "$version" 8<&-
+  else
+    printf 'Applied %s at %s.\n' "$id" "${target:0:12}"
   fi
 )
 
@@ -343,6 +349,9 @@ case ${1:-} in
     if [[ $plan == *s* ]]; then review_command omarchy update || exit $?; fi
     if [[ $plan == *f* ]]; then review_command flatpak update || exit $?; fi
     if [[ $plan == *m* ]]; then review_command mise upgrade --global || exit $?; fi
+    if [[ $plan == *u* || $plan == *n* ]]; then
+      echo 'upd8 counts top-level tools and packages. Their managers also list dependency changes.'
+    fi
     if [[ $plan == *u* ]]; then review_command uv tool upgrade --all || exit $?; fi
     if [[ $plan == *n* ]]; then review_command npm update --global || exit $?; fi
     if [[ $plan == *b* ]]; then review_command brew upgrade || exit $?; fi

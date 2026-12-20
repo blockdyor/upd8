@@ -7,7 +7,9 @@ export XDG_CACHE_HOME="$tmp/test cache" HOME="$tmp" PATH="$tmp/bin:$PATH" GIT_CO
 dir="$tmp/.config/omarchy/plugins/test.plugin"
 mkdir -p "$tmp/bin" "$dir"
 git init -q -b main "$tmp/source"
-cp BarWidget.qml "$tmp/source"
+widget=$(jq -er .entryPoints.barWidget manifest.json)
+[[ $widget =~ ^BarWidget_[0-9]+_[0-9]+_[0-9]+\.qml$ ]]
+cp "$widget" "$tmp/source"
 sed 's/io.github.blockdyor.upd8/test.plugin/g' manifest.json > "$tmp/source/manifest.json"
 commit() {
   git -C "$tmp/source" add .
@@ -54,47 +56,48 @@ chmod +x "$tmp/bin/"*
 ./upd8.sh cached | jq -e '.detected.mise=="unchecked" and .detected.firmware=="unchecked"'
 [[ $(./upd8.sh check) == "0 1 -1 0" ]]
 echo 'example' > "$tmp/source/file"
-target=$(commit)
+commit >/dev/null
 [[ $(./upd8.sh check) == "0 1 -1 1" ]]
 head_id() { git -C "$dir" rev-parse HEAD; }
-if ./upd8.sh review <<<no; then exit 1; fi
+./upd8.sh review <<<no
+./upd8.sh review <<<N
+if ./upd8.sh review </dev/null; then exit 1; fi
 [[ $(head_id) == "$base" ]]
 touch "$dir/extra"
-if ./upd8.sh review <<<"${target:0:12}"; then exit 1; fi
+if ./upd8.sh review <<<y; then exit 1; fi
 [[ $(head_id) == "$base" ]]
 rm "$dir/extra"
 mkfifo "$tmp/in"
 exec 3<>"$tmp/in"
 ./upd8.sh review < "$tmp/in" > "$tmp/log" &
 pid=$!
-for _ in {1..100}; do grep -q 'Enter to skip' "$tmp/log" && break; sleep .05; done
-grep -q 'Enter to skip' "$tmp/log" || { cat "$tmp/log"; exit 1; }
+for _ in {1..100}; do grep -Fq 'Update test.plugin? [y/N]' "$tmp/log" && break; sleep .05; done
+grep -Fq 'Update test.plugin? [y/N]' "$tmp/log" || { cat "$tmp/log"; exit 1; }
 # Another bar must not open a second approval or race the active review.
-if ./upd8.sh review <<<"${target:0:12}" > "$tmp/concurrent"; then exit 1; fi
+if ./upd8.sh review <<<y > "$tmp/concurrent"; then exit 1; fi
 grep -q 'already in progress' "$tmp/concurrent"
 [[ $(head_id) == "$base" ]]
 echo 'more' >> "$tmp/source/file"
 next=$(commit)
-echo "${target:0:12}" >&3
+echo y >&3
 if wait "$pid"; then exit 1; fi
 grep -q 'State changed' "$tmp/log"
 [[ $(head_id) == "$base" ]]
-./upd8.sh review <<<"${next:0:12}"
+./upd8.sh review <<<Y
 [[ $(head_id) == "$next" ]]
 
 # A new link or a missing entry point must never reach the live checkout.
 refuse() {
-  local candidate
-  candidate=$(commit)
-  if ./upd8.sh review <<<"${candidate:0:12}"; then exit 1; fi
+  commit >/dev/null
+  if ./upd8.sh review <<<y; then exit 1; fi
   [[ $(head_id) == "$next" ]]
 }
 ln -s file "$tmp/source/link"
 refuse
 rm "$tmp/source/link"
-rm "$tmp/source/BarWidget.qml"
+rm "$tmp/source/$widget"
 refuse
-cp BarWidget.qml "$tmp/source"
+cp "$widget" "$tmp/source"
 echo change >> "$tmp/source/file"
 git -C "$dir" remote set-url origin https://example.invalid/other.git
 [[ $(./upd8.sh check) == "0 1 -1 -1" ]]
@@ -307,7 +310,7 @@ prefix=${target:0:12}
 # A mismatched upd8 origin must never be queried, including during Check.
 touch "$tmp/no-network"
 "$dir/upd8.sh" refresh core | jq -e '.counts[3]==-1 and .plugins[0][2]=="?"'
-if "$dir/upd8.sh" session p <<<"$prefix"; then exit 1; fi
+if "$dir/upd8.sh" session p <<<y; then exit 1; fi
 [[ $(head_id) == "$base" && ! -s $tmp/actions && ! -e $tmp/unexpected-network ]]
 rm "$tmp/no-network"
 git -C "$dir" remote set-url origin https://github.com/blockdyor/upd8.git
@@ -316,12 +319,16 @@ jq -cn --arg base "${base:0:12}" --arg tip "$prefix" '{
   plugins:[["io.github.blockdyor.upd8",$base,$tip]]}' > "$cache"
 "$dir/upd8.sh" session p <<<'' > "$tmp/summary"
 grep -q 'Skipped. Update still pending' "$tmp/summary"
-if grep -q 'diff --git' "$tmp/summary"; then exit 1; fi
+grep -Fq "Update upd8 to v$(jq -r .version manifest.json)? [y/N] (d for diff)" "$tmp/summary"
+grep -Fq "$prefix" "$tmp/summary"
+if grep -Eq 'diff --git|Type [0-9a-f]{12}|^Upstream ' "$tmp/summary"; then exit 1; fi
 "$dir/upd8.sh" session p <<<$'d\n' > "$tmp/detail"
 grep -q 'diff --git' "$tmp/detail"
+grep -Fq "Upstream   $target" "$tmp/detail"
+[[ $(grep -Fc 'Update upd8 to v' "$tmp/detail") == 2 ]]
 grep -Fq 'review → test<control>[31m<control>' "$tmp/detail"
 if grep -q $'\033' "$tmp/detail"; then exit 1; fi
-if "$dir/upd8.sh" session sp <<<$'y\ny'; then exit 1; fi
+if "$dir/upd8.sh" session sp <<<$'wrong\ny'; then exit 1; fi
 [[ $(head_id) == "$base" && ! -s $tmp/actions ]]
 "$dir/upd8.sh" cached | jq -e '.counts[3]==1'
 cat > "$tmp/bin/omarchy-launch-floating-terminal-with-presentation" <<'LAUNCH'
@@ -332,7 +339,7 @@ printf 'wrong\ny\n' > "$tmp/answers"
 rc=0
 "$dir/upd8.sh" launch sp || rc=$?
 [[ $rc == 3 && ! -s $tmp/actions ]]
-printf '%s\ny\n' "$prefix" > "$tmp/answers"
+printf 'y\ny\n' > "$tmp/answers"
 "$dir/upd8.sh" launch sp
 [[ $(head_id) == "$target" ]]
 [[ $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem update' ]]
@@ -347,7 +354,7 @@ newer=$(commit)
 # A successful IPC request can leave old QML loaded. Restart only then.
 : > "$tmp/actions"
 touch "$tmp/stale"
-"$dir/upd8.sh" session p <<<"${newer:0:12}"
+"$dir/upd8.sh" session p <<<$'d\nyes'
 [[ $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem restart shell' ]]
 "$dir/upd8.sh" cached | jq -e --arg head "${newer:0:12}" \
   '.time==12345 and .counts[3]==0 and .plugins[0][1:]==[$head,$head]'
@@ -356,8 +363,8 @@ mv "$tmp/missing" "$cache"
 "$dir/upd8.sh" cached | jq -e '.counts[3]==1'
 # Never offer approval for a version that could control terminal output.
 jq '.version = "1.0\u001b[31m"' manifest.json > "$tmp/source/manifest.json"
-bad=$(commit)
-if "$dir/upd8.sh" session p <<<"${bad:0:12}" > "$tmp/invalid"; then exit 1; fi
+commit >/dev/null
+if "$dir/upd8.sh" session p <<<y > "$tmp/invalid"; then exit 1; fi
 grep -q 'Invalid upd8 version' "$tmp/invalid"
 [[ $(head_id) == "$newer" ]]
 # A completed checkout followed by an unconfirmed shell must fail the
@@ -367,7 +374,7 @@ echo '# valid change' >> "$tmp/source/upd8.sh"
 final=$(commit)
 : > "$tmp/actions"
 touch "$tmp/reload-failed"
-if MOCK_RC=1 "$dir/upd8.sh" session sp <<<"${final:0:12}" > "$tmp/unconfirmed"; then exit 1; fi
+if MOCK_RC=1 "$dir/upd8.sh" session sp <<<y > "$tmp/unconfirmed"; then exit 1; fi
 grep -q 'Files installed' "$tmp/unconfirmed"
 [[ $(head_id) == "$final" && $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem restart shell' ]]
 echo PASS

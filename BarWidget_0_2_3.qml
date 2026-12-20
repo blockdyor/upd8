@@ -14,7 +14,7 @@ BarWidget {
   moduleName: "io.github.blockdyor.upd8"
   // Keep the version in the loaded component. Reading manifest.json would
   // report the new files even when the shell is still running older QML.
-  readonly property string widgetVersion: "0.2.2"
+  readonly property string widgetVersion: "0.2.3"
   Commons.ShellIpc {
     target: root.moduleName
     function version(): string { return root.widgetVersion }
@@ -42,7 +42,7 @@ BarWidget {
     firmware: [tr.t("firmware"), "w", "fwupdmgr refresh · fwupdmgr get-updates"],
     mise: ["mise", "m", "mise outdated --global"],
     uv: ["uv", "u", "uv tool list --outdated"],
-    npm: ["npm", "n", "npm outdated --global"],
+    npm: [tr.t("globalNpm"), "n", "npm outdated --global"],
     brew: ["Homebrew", "b", "brew outdated"],
     snap: ["Snap", "a", "snap refresh --list"]
   })
@@ -55,15 +55,16 @@ BarWidget {
       {name: tr.t("plugins"), action: "p", check: "git ls-remote · GitHub", rows: changes}
     ]
     list.forEach((source, i) => { source.failed = counts[i] < 0 })
-    if (scope === "core") return list
-    for (const key of Object.keys(providers)) {
+    for (const key of scope === "core" ? [] : Object.keys(providers)) {
       if (extra[key] === undefined) continue
       const [name, action, check] = providers[key]
       const value = extra[key]
-      list.push({ name, action, check, failed: value === null, rows: Array.isArray(value) ? value : [],
+      list.push({ name, shortName: key === "npm" ? "npm" : name, action, check,
+        failed: value === null, rows: Array.isArray(value) ? value : [],
         note: typeof value === "string" ? tr.t(value) : "" })
     }
-    return list
+    // Keep pending rows above the fold without changing the order of actions.
+    return list.filter(s => s.rows.length > 0).concat(list.filter(s => !s.rows.length))
   }
   readonly property int total: sources.reduce((sum, source) => sum + source.rows.length, 0)
   readonly property bool partial: sources.some(source => source.failed)
@@ -91,7 +92,8 @@ BarWidget {
     return tr.tn("updates", n).arg(Commons.I18n.formatNumber(n))
   }
   function sourceStatus(source) {
-    if (!counts.length) return tr.t(checking ? "busy" : "unchecked")
+    if (checking) return tr.t("busy")
+    if (!counts.length) return tr.t("unchecked")
     if (source.note) return source.note
     const n = source.rows.length
     if (!n) return tr.t(source.failed ? "unknown" : "current")
@@ -162,7 +164,10 @@ BarWidget {
     scan.running = true
   }
   onPopupOpenChanged: {
-    if (popupOpen && total) reconcile()
+    if (popupOpen) {
+      sourceView.contentY = 0
+      if (total) reconcile()
+    }
     if (!popupOpen) verifying = false
   }
   onVerifyingChanged: sourceView.contentY = 0
@@ -226,7 +231,10 @@ BarWidget {
           root.inventory = data.plugins
           root.counts = data.counts
           root.lastCheck = data.time * 1000
-          if (data.fresh === true) details.positionViewAtBeginning()
+          if (data.fresh === true) {
+            sourceView.contentY = 0
+            details.positionViewAtBeginning()
+          }
           if (!root.offline && scan.command[2] !== "cached" && data.fresh === true && root.total > 0
               && root.settings?.notifications !== "Off") Qt.callLater(root.notifyUpdates)
         } catch (error) {
@@ -394,7 +402,8 @@ BarWidget {
           anchors.rightMargin: Style.space(10)
           anchors.verticalCenter: parent.verticalCenter
           width: Math.min(implicitWidth, Math.max(0, banner.width - title.x - title.width - Style.space(16)))
-          text: root.total || (root.counts.length && !root.partial) ? root.resultSummary : root.summary
+          text: root.checking || task.running ? root.summary
+            : !root.total && root.counts.length && !root.partial ? tr.t("nonePending") : root.summary
           font.bold: true
           horizontalAlignment: Text.AlignRight
           wrapMode: Text.Wrap
