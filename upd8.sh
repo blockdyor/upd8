@@ -226,11 +226,11 @@ refresh_widget() {
   return 1
 }
 
-inspect() (
-  set -e
-  printf '\n[upd8] %q\n' "${dir##*/}"
-  identify || { echo 'Unavailable or unsupported origin / branch.'; exit 1; }
-  [[ $base != "$tip" ]] || { echo "Up to date."; exit 0; }
+inspect() {
+  local id url branch ref base tip target tree version='' file
+  identify || { printf 'Unavailable or unsupported plugin: %q\n' "${dir##*/}"; exit 1; }
+  [[ $base != "$tip" ]] || return 0
+  printf '\n[upd8] %s\n' "$id"
   target=$tip
   printf '%s  %s → %s\n' "$url" "${base:0:12}" "${target:0:12}"
   gitp status --short | review_output
@@ -238,13 +238,12 @@ inspect() (
     --no-recurse-submodules origin "$ref" 2>&1 | review_output
   [[ $(gitp rev-parse FETCH_HEAD) == "$target" ]] || { echo 'Remote changed. Retry.'; exit 1; }
   gitp merge-base --is-ancestor "$base" "$target" || { echo 'Diverged history. Refusing.'; exit 1; }
-  diff_args=(--no-ext-diff --no-textconv --no-color --no-renames)
   gitp diff "${diff_args[@]}" --shortstat "$base" "$target" | review_output
   clean || { echo 'Local changes or extra files. Refusing.'; exit 1; }
   tree=$(gitp ls-tree -r "$target")
   if grep -qvE '^100(644|755) blob ' <<<"$tree"; then echo 'Unsupported file mode.'; exit 1; fi
-  tmp=$(mktemp -d)
-  trap 'rm -rf -- "$tmp"' EXIT
+  local tmp="$staging/$id"
+  mkdir "$tmp"
   # Use a private index so archive attributes cannot omit files from validation.
   export GIT_INDEX_FILE="$tmp/index"
   mkdir "$tmp/stage"
@@ -254,7 +253,6 @@ inspect() (
   jq -se --arg id "$id" 'length == 1 and .[0].id == $id' "$tmp/stage/manifest.json" >/dev/null 2>&1 ||
     { echo 'Invalid manifest or plugin ID mismatch. Refusing.'; exit 1; }
   omarchy-plugin-validate "$tmp/stage" 2>&1 | review_output
-  label=$id
   if [[ $id == "$self" ]]; then
     # Only a short, printable version label may be echoed from the IPC query.
     version=$(jq -er '.version | select(type=="string" and length>0 and length<=64
@@ -266,42 +264,162 @@ inspect() (
         exit 1
       fi
     done
-    label="upd8 to v$version"
+    echo "upd8 v$version"
     echo 'The bar will reload. Omarchy may restart the shell.'
   fi
-  echo 'Plugins run as your user. Signatures are not verified.'
-  # Approval applies only to the pinned target, even after viewing the diff.
-  while true; do
-    printf 'Update %s? [y/N] (d for diff) ' "$label"
-    IFS= read -r answer || { echo 'Input closed. No update applied.'; exit 1; }
-    case ${answer,,} in
-      y|yes) break ;;
-      ''|n|no) echo 'Skipped. Update still pending.'; exit 0 ;;
-      d)
-        printf '\nInstalled  %s\nUpstream   %s\n' "$base" "$target"
-        gitp log -3 --no-show-signature --format='%h %s' "$base..$target" | cut -c1-120 | review_output
-        gitp diff "${diff_args[@]}" "$base" "$target" | review_output
-        ;;
-      *) echo 'Unrecognized answer. No update applied.'; exit 1 ;;
-    esac
+  # Keep the full pins in memory from review through approval.
+  pending+=("$id")
+  bases[$id]=$base
+  targets[$id]=$target
+  urls[$id]=$url
+  refs[$id]=$ref
+  branches[$id]=$branch
+  versions[$id]=$version
+}
+
+show_diffs() {
+  local id dir base target
+  for id in "${pending[@]}"; do
+    dir="$plugins/$id"
+    base=${bases[$id]}
+    target=${targets[$id]}
+    printf '\n[upd8] %s\nInstalled  %s\nUpstream   %s\n' "$id" "$base" "$target"
+    gitp log -3 --no-show-signature --format='%h %s' "$base..$target" | cut -c1-120 | review_output
+    gitp diff "${diff_args[@]}" "$base" "$target" | review_output
   done
-  oldurl=$url oldbase=$base oldref=$ref oldbranch=$branch
-  identify && clean && [[ $url == "$oldurl" && $ref == "$oldref" && $branch == "$oldbranch" &&
-    $base == "$oldbase" && $tip == "$target" ]] || { echo 'State changed. Refusing.'; exit 1; }
+}
+
+apply_plugin() {
+  local expected=$1 dir="$plugins/$1" target=${targets[$1]}
+  local id url branch ref base tip
+  identify && clean && [[ $id == "$expected" && $url == "${urls[$expected]}" &&
+    $ref == "${refs[$expected]}" && $branch == "${branches[$expected]}" &&
+    $base == "${bases[$expected]}" && $tip == "$target" ]] ||
+    { echo 'State changed. Refusing. Check and review again.'; exit 1; }
   gitp merge --quiet --ff-only --no-edit --no-overwrite-ignore "$target" 2>&1 | review_output
   [[ $(gitp rev-parse --verify HEAD) == "$target" ]] || { echo 'Unexpected installed commit.'; exit 1; }
   if [[ $id == "$self" ]]; then
     echo 'Refreshing the bar…'
     # Do not let a newly started desktop shell inherit the review lock.
-    refresh_widget "$version" 8<&-
+    refresh_widget "${versions[$id]}" 8<&-
   else
     printf 'Applied %s at %s.\n' "$id" "${target:0:12}"
   fi
+}
+
+# Run under session's errexit, never as the condition of an if or ||.
+# Git restrictions are local to review and must not affect system commands.
+review_plan() {
+  local -x LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_NO_REPLACE_OBJECTS=1
+  local dir id answer start="Enter to start" hint='' saved_mask
+  local -a pending=() diff_args=(--no-ext-diff --no-textconv --no-color --no-renames)
+  local -A bases targets urls refs branches versions
+  saved_mask=$(umask)
+  umask 077
+  if [[ $plan == *p* ]]; then
+    staging=$(mktemp -d)
+    trap 'rm -rf -- "$staging"' EXIT
+    for dir in "$plugins"/*; do
+      [[ -e $dir/.git ]] || continue
+      inspect
+    done
+    if (( ${#pending[@]} )); then
+      echo 'Plugins run as your user. Signatures are not verified.'
+      hint=' · d for diffs'
+    elif [[ $plan == p || $plan == pi ]]; then
+      echo 'No pending plugin updates.'
+      plan=${plan/p/}
+      [[ -n $plan ]] || exit 0
+    fi
+  fi
+  if [[ $plan == i ]]; then
+    start='Enter to install fwupd and check devices'
+  elif [[ $plan == *i ]]; then
+    hint+=' · i to start with fwupd setup'
+  fi
+  while true; do
+    printf '\n[upd8] Update plan\n'
+    for id in "${pending[@]}"; do
+      printf '  %s → %.12s\n' "$id" "${targets[$id]}"
+    done
+    provider_commands "$plan" show "$install_efi"
+    if [[ $plan == *[sfmunbaw]* ]]; then
+      echo 'Package managers may also update dependencies or other packages.'
+    fi
+    if [[ $plan == *w* ]]; then
+      echo 'Firmware will update all eligible devices. Connect AC power. A reboot may be needed.'
+    fi
+    if [[ $plan == *i ]]; then
+      if [[ $plan == i ]]; then echo 'Firmware setup'; else echo 'Optional firmware setup (i)'; fi
+      echo '  omarchy pkg add fwupd'
+      echo '  fwupdmgr refresh · fwupdmgr get-updates'
+      echo 'New firmware waits for your next review.'
+    fi
+    printf '\n%s%s · n to cancel  ' "$start" "$hint"
+    IFS= read -r answer || { echo 'Input closed. No updates started.'; exit 1; }
+    printf '\n'
+    case ${answer,,} in
+      ''|y|yes)
+        if [[ $plan == i ]]; then setup=true; fi
+        break ;;
+      i) if [[ $plan == *i ]]; then setup=true; break; fi ;;
+      n|no|q) echo 'Cancelled. No updates started.'; exit 0 ;;
+      d) if (( ${#pending[@]} )); then show_diffs; continue; fi ;;
+    esac
+    echo 'Unrecognized answer. No updates started.'
+    exit 1
+  done
+  for id in "${pending[@]}"; do apply_plugin "$id"; done
+  umask "$saved_mask"
+}
+
+# Setup never flashes a newly discovered release. Recheck just firmware,
+# leaving other results and the scheduled full check time unchanged.
+setup_firmware() (
+  step run omarchy pkg add fwupd
+  command -v fwupdmgr >/dev/null || { echo 'fwupdmgr still missing. Check the installation.'; exit 1; }
+  umask 077
+  export LC_ALL=C
+  local result
+  result=$(check_providers firmware)
+  exec 9>"$cache/scan.lock"
+  flock 9
+  if [[ -s $snapshot ]] && jq -e '.extra.firmware=="missing"' "$snapshot" >/dev/null; then
+    updated=$(mktemp "$cache/firmware.XXXXXXXX")
+    trap 'rm -f -- "$updated"' EXIT
+    jq -c --slurpfile result /dev/stdin '.extra.firmware=$result[0].firmware' "$snapshot" <<<"$result" > "$updated"
+    mv "$updated" "$snapshot"
+  fi
+  jq -r '.firmware |
+    if .==null then "Firmware check failed. Try Check again."
+    elif .=="unsupported" then "No supported devices found."
+    elif .==[] then "Supported devices are up to date."
+    else "Devices with firmware updates: \(length). Open Review to inspect them." end' <<<"$result"
 )
 
-# System, Flatpak, plugins, mise, uv, npm, Homebrew, Snap, firmware.
+session() (
+  set -e
+  local plan=$1 install_efi=false setup=false
+  valid_plan "$plan" || exit 2
+  cd "$HOME"
+  (umask 077; mkdir -p "$cache")
+  exec 8<"$cache"
+  flock -n 8 || { echo 'Update already in progress.'; exit 1; }
+  if [[ -d /sys/firmware/efi && -f /usr/lib/fwupd/efi/fwupdx64.efi ]]; then install_efi=true; fi
+  if [[ $plan == *i ]] && command -v fwupdmgr >/dev/null; then
+    echo 'fwupd is already installed. Use Check to refresh device support.'
+    plan=${plan%i}
+    [[ -n $plan ]] || exit 0
+  fi
+  # A restarted shell or package manager must not inherit the session lock.
+  review_plan
+  provider_commands "$plan" run "$install_efi" 8<&-
+  if [[ $setup == true ]]; then setup_firmware 8<&-; fi
+)
+
+# System, Flatpak, plugins, mise, uv, npm, Homebrew, Snap, firmware update or optional setup.
 valid_plan() {
-  [[ -n $1 && $1 =~ ^s?f?p?m?u?n?b?a?w?$ ]]
+  [[ -n $1 && $1 =~ ^s?f?p?m?u?n?b?a?[wi]?$ ]]
 }
 
 # The terminal detaches. Hold a lock only while its command is running,
@@ -312,7 +430,7 @@ launch() (
   work=$(mktemp -d "${XDG_RUNTIME_DIR:?}/upd8.XXXXXXXX")
   trap 'rm -rf -- "$work"' EXIT
   # Keep the running terminal session on the code it started with, even
-  # when it replaces upd8 before the remaining package manager prompts.
+  # when it replaces upd8 before the remaining package updates.
   script=$(realpath "$0")
   if [[ $1 == *p* ]]; then
     cp -- "$script" "${script%/*}/providers.sh" "$work/"
@@ -337,51 +455,10 @@ launch() (
 
 case ${1:-} in
   launch) launch "${2:-}" ;;
-  session)
-    plan=${2:-}
-    valid_plan "$plan" || exit 2
-    # Stay out of project directories. Omarchy already runs mise during a
-    # system update, so don't ask for a second mise update in that case.
-    script=$(realpath "$0") || exit 1
-    cd "$HOME" || exit 1
-    # Omarchy can offer to reboot during a kernel update.
-    if [[ $plan == *p* ]]; then bash "$script" review || exit $?; fi
-    if [[ $plan == *s* ]]; then review_command omarchy update || exit $?; fi
-    if [[ $plan == *f* ]]; then review_command flatpak update || exit $?; fi
-    if [[ $plan == *m* ]]; then review_command mise upgrade --global || exit $?; fi
-    if [[ $plan == *u* || $plan == *n* ]]; then
-      echo 'upd8 counts top-level tools and packages. Their managers also list dependency changes.'
-    fi
-    if [[ $plan == *u* ]]; then review_command uv tool upgrade --all || exit $?; fi
-    if [[ $plan == *n* ]]; then review_command npm update --global || exit $?; fi
-    if [[ $plan == *b* ]]; then review_command brew upgrade || exit $?; fi
-    if [[ $plan == *a* ]]; then review_command snap refresh || exit $?; fi
-    if [[ $plan == *w* ]]; then
-      echo 'Firmware can require AC power and a reboot. Review the devices and vendor instructions.'
-      review_command omarchy update firmware || exit $?
-    fi
-    ;;
+  session) session "${2:-}" ;;
+  review) session p ;;
   cached) cached "${2:-all}" ;;
   scheduled|refresh) scan_updates "$1" "${2:-all}" ;;
   check) scan_updates refresh | jq -r '.counts|join(" ")' ;;
-  review)
-    # A bar reload or another monitor may launch a second terminal. Never
-    # let two upd8 sessions approve or apply changes to the same plugins.
-    [[ -d $plugins ]] || exit 0
-    exec 8<"$plugins" || exit 1
-    flock -n 8 || { echo 'Plugin review already in progress.'; exit 1; }
-    review_rc=0
-    for dir in "$plugins"/*; do
-      [[ -e $dir/.git ]] || continue
-      inspect
-      # Keep inspect outside a conditional so Bash honors errexit during validation.
-      # shellcheck disable=SC2181
-      if (( $? != 0 )); then
-        echo 'Plugin review failed. Check the message above.'
-        review_rc=1
-      fi
-    done
-    exit "$review_rc"
-    ;;
   *) echo 'Usage: upd8.sh check|cached|scheduled|refresh|review' >&2; exit 2 ;;
 esac

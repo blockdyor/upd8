@@ -25,6 +25,7 @@ if [[ " $* " == *" fetch "* || " $* " == *" ls-remote "* ]]; then
   if [[ -e $HOME/no-network ]]; then touch "$HOME/unexpected-network"; exit 1; fi
   export GIT_ALLOW_PROTOCOL=file
   exec /usr/bin/git -c "url.$HOME/source.insteadOf=https://github.com/example/plugin.git" \
+    -c "url.$HOME/second-repo.insteadOf=https://github.com/example/second.git" \
     -c "url.$HOME/source.insteadOf=https://github.com/blockdyor/upd8.git" "$@"
 fi
 exec /usr/bin/git "$@"
@@ -71,8 +72,8 @@ mkfifo "$tmp/in"
 exec 3<>"$tmp/in"
 ./upd8.sh review < "$tmp/in" > "$tmp/log" &
 pid=$!
-for _ in {1..100}; do grep -Fq 'Update test.plugin? [y/N]' "$tmp/log" && break; sleep .05; done
-grep -Fq 'Update test.plugin? [y/N]' "$tmp/log" || { cat "$tmp/log"; exit 1; }
+for _ in {1..100}; do grep -Fq 'Enter to start' "$tmp/log" && break; sleep .05; done
+grep -Fq 'Enter to start' "$tmp/log" || { cat "$tmp/log"; exit 1; }
 # Another bar must not open a second approval or race the active review.
 if ./upd8.sh review <<<y > "$tmp/concurrent"; then exit 1; fi
 grep -q 'already in progress' "$tmp/concurrent"
@@ -83,8 +84,24 @@ echo y >&3
 if wait "$pid"; then exit 1; fi
 grep -q 'State changed' "$tmp/log"
 [[ $(head_id) == "$base" ]]
-./upd8.sh review <<<Y
-[[ $(head_id) == "$next" ]]
+# Two different plugin revisions must share one prompt. An invalid second
+# checkout must stop the first before either plugin is changed.
+second="$tmp/.config/omarchy/plugins/z.plugin"
+git clone -q "$tmp/source" "$tmp/second-repo"
+sed -i 's/test.plugin/z.plugin/g' "$tmp/second-repo/manifest.json"
+git -C "$tmp/second-repo" -c user.name=test -c user.email=test@example.org commit -qam second
+git clone -q "$tmp/second-repo" "$second"
+git -C "$second" remote set-url origin https://github.com/example/second.git
+echo change >> "$tmp/second-repo/file"
+git -C "$tmp/second-repo" -c user.name=test -c user.email=test@example.org commit -qam update
+touch "$second/extra"
+if ./upd8.sh review <<<''; then exit 1; fi
+[[ $(head_id) == "$base" ]]
+rm "$second/extra"
+./upd8.sh review <<<'' > "$tmp/multi"
+[[ $(grep -c 'Enter to start' "$tmp/multi") == 1 ]]
+[[ $(head_id) == "$next" && $(git -C "$second" rev-parse HEAD) == "$(git -C "$tmp/second-repo" rev-parse HEAD)" ]]
+mv "$second" "$tmp/updated-second"
 
 # A new link or a missing entry point must never reach the live checkout.
 refuse() {
@@ -169,14 +186,17 @@ cat > "$tmp/bin/flatpak" <<'FLATPAK'
 echo "flatpak $*" >> "$HOME/actions"
 FLATPAK
 chmod +x "$tmp/bin/omarchy" "$tmp/bin/flatpak"
-./upd8.sh session sf <<<$'n\nn'
+./upd8.sh session sf <<<n
 [[ ! -s $tmp/actions ]]
-./upd8.sh session sf <<<$'y\ny'
-[[ $(cat "$tmp/actions") == $'system update\nflatpak update' ]]
+./upd8.sh session sf <<<'' > "$tmp/batch"
+[[ $(grep -c 'Enter to start' "$tmp/batch") == 1 ]]
+grep -Fxq '  omarchy update -y' "$tmp/batch"
+grep -Fxq '  flatpak update --assumeyes' "$tmp/batch"
+[[ $(cat "$tmp/actions") == $'system update -y\nflatpak update --assumeyes' ]]
 : > "$tmp/actions"
 if MOCK_RC=1 ./upd8.sh session sf <<<y; then exit 1; fi
 if ./upd8.sh session 's;false'; then exit 1; fi
-[[ $(cat "$tmp/actions") == 'system update' ]]
+[[ $(cat "$tmp/actions") == 'system update -y' ]]
 
 # A completed update must disappear after a shell reload, even when the update
 # terminal never reported completion. Do not lose skipped or unknown sources.
@@ -207,17 +227,74 @@ touch "$tmp/query-failed"
 rm "$tmp/query-failed"
 ./upd8.sh cached | jq -e '.time==12345 and .counts==[0,-1,0,0]'
 [[ $(wc -l < "$tmp/checks") == 3 ]]
-# Provider routing is fixed. Firmware always has its own confirmation.
+# A single Enter covers every listed command. Never run real privileged tools.
+cat > "$tmp/bin/sudo" <<'SUDO'
+#!/bin/bash
+echo "sudo $*" >> "$HOME/actions"
+SUDO
+chmod +x "$tmp/bin/sudo"
 : > "$tmp/actions"
-./upd8.sh session munbaw <<<$'y\ny\ny\ny\ny\nn'
-[[ $(cat "$tmp/actions") == $'mise upgrade --global\nuv tool upgrade --all\nnpm update --global\nbrew upgrade\nsnap refresh' ]]
+./upd8.sh session munbaw <<<'' > "$tmp/full"
+[[ $(grep -c 'Enter to start' "$tmp/full") == 1 ]]
+grep -q 'Connect AC power' "$tmp/full"
+firmware='sudo fwupdmgr update --assume-yes --no-reboot-check --no-unreported-check --no-remote-check --no-metadata-check'
+grep -Fxq "  $firmware" "$tmp/full"
+[[ $(head -5 "$tmp/actions") == $'mise upgrade --global --yes\nuv tool upgrade --all\nnpm update --global\nbrew upgrade\nsnap refresh' ]]
+[[ $(tail -1 "$tmp/actions") == "$firmware" ]]
+# Every executed command, including conditional EFI setup, was shown up front.
+sed -n 's/^  //p' "$tmp/full" | cmp - "$tmp/actions"
 : > "$tmp/actions"
-./upd8.sh session smw <<<$'y\ny'
-[[ $(cat "$tmp/actions") == $'system update\nsystem update firmware' ]]
+./upd8.sh session sm <<<''
+[[ $(cat "$tmp/actions") == 'system update -y' ]]
 : > "$tmp/actions"
-./upd8.sh session sm <<<$'n\ny'
-[[ $(cat "$tmp/actions") == 'mise upgrade --global' ]]
+./upd8.sh session smw <<<n
 if ./upd8.sh session w </dev/null; then exit 1; fi
+[[ ! -s $tmp/actions ]]
+
+# No fwupdmgr on PATH, even on a CI host that has it installed. Firmware
+# setup is opt-in in a mixed plan, and never authorizes flashing a device.
+mkdir "$tmp/setup"
+for cmd in bash dirname mkdir flock cp jq timeout head wc mktemp mv rm; do
+  ln -s "$(command -v "$cmd")" "$tmp/setup/$cmd"
+done
+cat > "$tmp/setup/omarchy" <<'INSTALL'
+#!/bin/bash
+echo "$*" >> "$HOME/actions"
+case "$*" in
+  'pkg add fwupd') cp "$HOME/device-mock" "$HOME/setup/fwupdmgr" ;;
+  'update -y') exit 0 ;;
+  *) exit 1 ;;
+esac
+INSTALL
+cat > "$tmp/device-mock" <<'DEVICE'
+#!/bin/bash
+echo "$1" >> "$HOME/actions"
+case "$1" in
+  refresh) exit 2 ;;
+  get-updates) echo '{"Devices":[{"Name":"UEFI","Version":"1","Releases":[{"Version":"2"}]}]}' ;;
+  *) exit 1 ;;
+esac
+DEVICE
+chmod +x "$tmp/setup/omarchy" "$tmp/device-mock"
+echo '{"time":12345,"extra":{"firmware":"missing","npm":[]}}' > "$cache"
+PATH="$tmp/setup" ./upd8.sh session i <<<n
+if PATH="$tmp/setup" ./upd8.sh session wi <<<i; then exit 1; fi
+[[ ! -s $tmp/actions ]]
+PATH="$tmp/setup" ./upd8.sh session si <<<'' > "$tmp/optional"
+grep -q 'i to start with fwupd setup' "$tmp/optional"
+[[ $(cat "$tmp/actions") == 'update -y' ]]
+: > "$tmp/actions"
+PATH="$tmp/setup" ./upd8.sh session si <<<i > "$tmp/setup-result"
+[[ $(cat "$tmp/actions") == $'update -y\npkg add fwupd\nrefresh\nget-updates' ]]
+grep -q 'Devices with firmware updates: 1' "$tmp/setup-result"
+jq -e '.time==12345 and .extra=={firmware:[["UEFI","1","2"]],npm:[]}' "$cache"
+: > "$tmp/actions"
+PATH="$tmp/setup" ./upd8.sh session i <<<''
+[[ ! -s $tmp/actions ]]
+rm "$tmp/setup/fwupdmgr"
+PATH="$tmp/setup" ./upd8.sh session i <<<'' > "$tmp/only-setup"
+grep -q 'Enter to install fwupd' "$tmp/only-setup"
+[[ $(cat "$tmp/actions") == $'pkg add fwupd\nrefresh\nget-updates' ]]
 
 cat > "$tmp/bin/fwupdmgr" <<'FIRMWARE'
 #!/bin/bash
@@ -317,15 +394,15 @@ git -C "$dir" remote set-url origin https://github.com/blockdyor/upd8.git
 jq -cn --arg base "${base:0:12}" --arg tip "$prefix" '{
   time:12345,counts:[0,0,0,1],packages:[[],[],[]],
   plugins:[["io.github.blockdyor.upd8",$base,$tip]]}' > "$cache"
-"$dir/upd8.sh" session p <<<'' > "$tmp/summary"
-grep -q 'Skipped. Update still pending' "$tmp/summary"
-grep -Fq "Update upd8 to v$(jq -r .version manifest.json)? [y/N] (d for diff)" "$tmp/summary"
+"$dir/upd8.sh" session p <<<n > "$tmp/summary"
+grep -q 'Cancelled. No updates started' "$tmp/summary"
+grep -Fq "upd8 v$(jq -r .version manifest.json)" "$tmp/summary"
 grep -Fq "$prefix" "$tmp/summary"
 if grep -Eq 'diff --git|Type [0-9a-f]{12}|^Upstream ' "$tmp/summary"; then exit 1; fi
-"$dir/upd8.sh" session p <<<$'d\n' > "$tmp/detail"
+"$dir/upd8.sh" session p <<<$'d\nn' > "$tmp/detail"
 grep -q 'diff --git' "$tmp/detail"
 grep -Fq "Upstream   $target" "$tmp/detail"
-[[ $(grep -Fc 'Update upd8 to v' "$tmp/detail") == 2 ]]
+[[ $(grep -Fc 'Enter to start' "$tmp/detail") == 2 ]]
 grep -Fq 'review → test<control>[31m<control>' "$tmp/detail"
 if grep -q $'\033' "$tmp/detail"; then exit 1; fi
 if "$dir/upd8.sh" session sp <<<$'wrong\ny'; then exit 1; fi
@@ -339,10 +416,10 @@ printf 'wrong\ny\n' > "$tmp/answers"
 rc=0
 "$dir/upd8.sh" launch sp || rc=$?
 [[ $rc == 3 && ! -s $tmp/actions ]]
-printf 'y\ny\n' > "$tmp/answers"
+printf '\n' > "$tmp/answers"
 "$dir/upd8.sh" launch sp
 [[ $(head_id) == "$target" ]]
-[[ $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem update' ]]
+[[ $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem update -y' ]]
 "$dir/upd8.sh" cached | jq -e '.time==12345 and .counts==[0,0,0,0]'
 # If a newer upstream revision landed between Check and Review, the older
 # pending tip is already included. A missing object must stay pending.

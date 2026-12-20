@@ -126,11 +126,17 @@ ShellRoot {
             && w.rowAt(0).version === "10.0.0 → 10.1.0", "global npm alone counts with all core sources at zero")
           w.extra = {npm:[]}
           app.check(w.total === 0 && !w.plan && w.testTotal.text === "0 pending", "npm completed")
+          w.extra = {firmware:"missing"}
+          app.check(w.plan === "i" && w.total === 0 && w.testTotal.text === "0 pending", "setup without a fake update")
+          w.extra = {firmware:"missing", npm:[["npm","1","2"]]}
+          app.check(w.plan === "ni" && w.total === 1, "optional setup alongside updates")
+          w.extra = {firmware:"unsupported"}
+          app.check(!w.plan, "no install offer for unsupported devices")
           w.packages = [["sample 1 → 2"], [], []]
           app.check(w.testTotal.text === "1 update", "singular total")
           w.inventory = [["io.github.blockdyor.upd8","123456789012","222222222222"]]
           w.packages = [[], [], []]
-          app.check(w.plan === "p" && w.total === 1 && w.rowAt(0).version.includes("Type y in the terminal"), "self review")
+          app.check(w.plan === "p" && w.total === 1 && w.rowAt(0).version.includes("Updating upd8 reloads the bar"), "self review")
           Style.fontBaseSize = 16
           w.testCard.contentWidth = 270
           w.lastCheck = Date.now()
