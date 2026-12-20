@@ -35,8 +35,9 @@ jobs:
         working-directory: plugin
         run: |
           export PATH="$PWD/../runtime/bin:$PATH"
-          shellcheck upd8.sh tests/*.sh
+          shellcheck -x upd8.sh providers.sh tests/*.sh
           ln -s "$PWD/../runtime/shell" ../qs
           /usr/lib/qt6/bin/qmllint -W 0 -I .. BarWidget.qml
           omarchy-plugin-validate "$PWD"
           bash tests/check.sh
+          OMARCHY_PATH="$PWD/../runtime" bash tests/widget.sh

@@ -3,9 +3,9 @@
   "id": "io.github.blockdyor.upd8",
   "name": "upd8",
   "author": "blockdyor",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "license": "GPL-3.0-only",
-  "description": "Check Arch, AUR and Flatpak updates and inspect Omarchy plugin diffs before approving a commit.",
+  "description": "Review system, app, tool, firmware and plugin updates before approving changes.",
   "kinds": ["bar-widget"],
   "entryPoints": {"barWidget": "BarWidget.qml"},
   "barWidget": {
@@ -14,10 +14,12 @@
     "description": "Review updates before installing.",
     "allowMultiple": false,
     "defaultSection": "right",
-    "defaults": {"mode": "Every 12 hours", "icon": "Classic"},
+    "defaults": {"mode": "Manual", "icon": "Classic", "notifications": "Count only", "scope": "All installed"},
     "schema": [
       {"key":"icon","type":"enum","label":"Bar icon","options":["Classic","Flat","Vertical","Fine"],"defaultValue":"Classic"},
-      {"key":"mode","type":"enum","label":"Update checks","options":["Manual","Every 12 hours","Offline"],"defaultValue":"Every 12 hours"}
+      {"key":"mode","type":"enum","label":"Update checks","options":["Manual","Every 12 hours","Offline"],"defaultValue":"Manual"},
+      {"key":"scope","type":"enum","label":"Sources","options":["All installed","Core only"],"defaultValue":"All installed"},
+      {"key":"notifications","type":"enum","label":"Notifications","options":["Count only","Off"],"defaultValue":"Count only"}
     ]
   }
 }

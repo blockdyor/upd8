@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Offscreen Quickshell integration test. Isolate the home, providers and notifier.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir -p "$tmp"/{config,widget,bin,home,run}
+for file in "${OMARCHY_PATH:-/usr/share/omarchy}"/shell/*; do
+  [[ $file == */shell.qml ]] || ln -s "$file" "$tmp/config/"
+done
+cp -r BarWidget.qml i18n "$tmp/widget"
+# Expose the private views in this copy only.
+sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger' "$tmp/widget/BarWidget.qml"
+export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CACHE_HOME="$tmp/home/.cache" XDG_CONFIG_HOME="$tmp/home/.config"
+export PATH="$tmp/bin:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME="" QT_STYLE_OVERRIDE=""
+cat > "$tmp/widget/upd8.sh" <<'STUB'
+case $1 in
+  cached) cat "$HOME/data" ;;
+  refresh) jq '.fresh=true' "$HOME/data" ;;
+  scheduled) echo '{"fresh":true,"time":1,"counts":[0,0,0,0],"packages":[[],[],[]],"plugins":[]}' ;;
+  *) exit 1 ;;
+esac
+STUB
+cat > "$tmp/bin/omarchy-notification-send" <<'NOTIFY'
+#!/bin/sh
+echo "$@" >> "$HOME/toasts"
+NOTIFY
+chmod +x "$tmp/bin/omarchy-notification-send"
+jq -cn '{time:now|floor,counts:[5000,0,-1,-1],
+  packages:[["<img src=bad> 1 → 2"]+[range(1;5000) | "example-\(.) 1.0 → 2.0"],[],[]],
+  plugins:[["sample","123456789012","222222222222"],["unknown","?","?"]],
+  extra:{firmware:[["System Firmware","1.2","1.3"]],mise:[],npm:[],uv:[],brew:[],snap:[]}}' > "$HOME/data"
+cat > "$tmp/config/shell.qml" <<QML
+import QtQuick
+import Quickshell
+import qs.Commons
+ShellRoot {
+  id: app
+  property var w
+  property int step: 0
+  property int originalWidth
+  property int originalHeight
+  function check(condition, message) {
+    if (!condition) {
+      console.error("FAILED", message)
+      Qt.quit()
+    }
+  }
+  FloatingWindow {
+    implicitWidth: 640
+    implicitHeight: 40
+    Item { id: host; anchors.fill: parent }
+  }
+  Timer {
+    interval: 300
+    running: true
+    repeat: true
+    onTriggered: {
+      const w = app.w
+      if (w && (!w.loaded || w.busy)) return
+      switch (app.step++) {
+        case 0:
+          const c = Qt.createComponent("file://$tmp/widget/BarWidget.qml")
+          app.check(c.status === Component.Ready, c.errorString())
+          app.w = c.createObject(host, {height:32, settings:{mode:"Manual"}})
+          break
+        case 1:
+          app.check(!w.testTwinkle.running, "closed header is idle")
+          w.popupOpen = true
+          break
+        case 2:
+          app.check(w.total === 5002 && w.plan === "spw" && w.partial, "mixed sources")
+          app.check(w.testTotal.text === "5002 updates · Incomplete" && !w.testTotal.truncated, "partial total")
+          app.check(w.testList.height <= Style.space(150) && w.testList.contentItem.children.length < 100, "list size")
+          app.check(w.testList.itemAtIndex(0).textFormat === Text.PlainText, "plain text")
+          app.check(w.summary.indexOf("<") === -1, "tooltip")
+          app.check(Qt.colorEqual(w.testBanner.ink, w.testTrigger.activeColor), "header tracks active icon")
+          app.check(w.testTwinkle.running === !Style.reduceMotion, "twinkle respects motion setting")
+          app.originalWidth = w.implicitWidth
+          app.originalHeight = w.testCard.contentHeight
+          w.testList.positionViewAtEnd()
+          break
+        case 3:
+          app.check(w.testList.itemAtIndex(5001).text.includes("System Firmware"), "last item")
+          w.refresh()
+          break
+        case 4:
+          w.settings = {mode:"Manual",notifications:"Off"}
+          w.refresh()
+          break
+        case 5:
+          w.settings = {mode:"Manual"}
+          w.refresh(true)
+          break
+        case 6:
+          app.check(w.total === 0 && !w.plan && !w.partial, "empty")
+          app.check(w.testTotal.text === "0 updates", "zero total")
+          app.check(w.implicitWidth === app.originalWidth && w.testCard.contentHeight < app.originalHeight, "geometry")
+          break
+        case 7:
+          app.check(Qt.colorEqual(w.testBanner.ink, w.testTrigger.foreground), "idle icon color")
+          Style.reduceMotion = true
+          app.check(!w.testTwinkle.running, "reduced motion stops twinkle")
+          Style.reduceMotion = false
+          w.packages = [["sample 1 → 2"], [], []]
+          app.check(w.testTotal.text === "1 update", "singular total")
+          w.popupOpen = false
+          app.check(!w.testTwinkle.running, "closing stops twinkle")
+          console.log("WIDGET_PASS")
+          Qt.quit()
+      }
+    }
+  }
+}
+QML
+timeout 15 quickshell -p "$tmp/config" --no-color >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
+if ! grep -q WIDGET_PASS "$tmp/log" || grep -Eq 'FAILED|TypeError|ReferenceError|Binding loop' "$tmp/log"; then
+  cat "$tmp/log"
+  exit 1
+fi
+[[ $(wc -l < "$HOME/toasts") == 1 ]]
+grep -q -- '--transient upd8 5002' "$HOME/toasts"
+if grep -Eq 'img|bad|sample|Firmware|example' "$HOME/toasts"; then exit 1; fi
+echo WIDGET_PASS
