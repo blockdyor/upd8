@@ -59,9 +59,13 @@ BarWidget {
       if (extra[key] === undefined) continue
       const [name, action, check] = providers[key]
       const value = extra[key]
-      list.push({ name, shortName: key === "npm" ? "npm" : name, action, check,
+      // A completed firmware check can have no offers and no covered devices.
+      // Keep coverage in the tooltip and info view alongside the commands.
+      const noCoverage = value === "unsupported"
+      list.push({ name, shortName: key === "npm" ? "npm" : name, action,
+        check: noCoverage ? check + "\n" + tr.t("unsupported") : check,
         failed: value === null, rows: Array.isArray(value) ? value : [],
-        note: typeof value === "string" ? tr.t(value) : "" })
+        note: typeof value === "string" && !noCoverage ? tr.t(value) : "" })
     }
     // Keep pending rows above the fold without changing the order of actions.
     return list.filter(s => s.rows.length > 0).concat(list.filter(s => !s.rows.length))

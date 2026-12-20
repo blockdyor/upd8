@@ -59,7 +59,7 @@ When the firmware row says **Install fwupd via Review**, open **Review**. If oth
 
 Setup checks firmware on any brand, including Lenovo. It refreshes metadata and lists any releases for the next review. It never flashes newly discovered firmware during setup.
 
-[Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. **No supported devices** means fwupd found no supported devices in the available metadata. **Up to date** only covers the devices it can check. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
+[Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. The firmware row shows **Up to date** when a successful check offers no updates. Hover over the row or open the info view to check coverage. **No supported devices** means the available metadata covers none of the detected devices. Firmware on those devices may still need a vendor update. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
 
 ### Plugin review
 

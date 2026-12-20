@@ -131,8 +131,14 @@ ShellRoot {
           w.extra = {firmware:"missing", npm:[["npm","1","2"]]}
           app.check(w.plan === "ni" && w.total === 1, "optional setup alongside updates")
           w.extra = {firmware:"unsupported"}
-          app.check(!w.plan && !w.partial && w.sourceStatus(w.sources.find(s => s.action === "w")) === "No supported devices",
-            "unsupported firmware is a complete check without an install offer")
+          const firmware = () => w.sources.find(s => s.action === "w")
+          app.check(!w.plan && !w.partial && w.sourceStatus(firmware()) === "Up to date"
+            && firmware().check.includes("No supported devices"), "zero offers with a coverage note")
+          w.extra = {firmware:null}
+          app.check(w.partial && w.sourceStatus(firmware()) === "Unavailable", "failed firmware check")
+          w.extra = {firmware:[]}
+          app.check(!w.partial && w.sourceStatus(firmware()) === "Up to date"
+            && !firmware().check.includes("No supported devices"), "supported devices with no updates")
           w.packages = [["sample 1 → 2"], [], []]
           app.check(w.testTotal.text === "1 update", "singular total")
           w.inventory = [["io.github.blockdyor.upd8","123456789012","222222222222"]]
