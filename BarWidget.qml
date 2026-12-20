@@ -29,8 +29,9 @@ BarWidget {
   readonly property string script: decodeURIComponent(Qt.resolvedUrl("upd8.sh").toString().slice(7))
 
   readonly property bool busy: scan.running || task.running
-  readonly property string summary: task.running ? tr.t("working") : scan.running ? tr.t("busy")
-    : awaiting ? tr.t("awaiting")
+  readonly property bool animating: checking || task.running
+  readonly property bool checking: scan.running && scan.command[2] !== "cached"
+  readonly property string summary: task.running ? tr.t("working") : checking ? tr.t("busy")
     : !counts.length ? tr.t("unchecked")
     : counts.every(n => n < 0) ? tr.t("unknown")
     : total === 0 && !partial ? tr.t("current")
@@ -70,7 +71,20 @@ BarWidget {
   }
   readonly property string plan: (counts[0] > 0 || counts[1] > 0 ? "s" : "")
     + (counts[2] > 0 ? "f" : "") + (changes.length ? "p" : "")
-  property bool awaiting: false
+  // Local reconciliation never contacts an update source or resets the schedule.
+  function reconcile() {
+    if (!loaded || busy || !total) return
+    scan.command = ["bash", root.script, "cached"]
+    scan.running = true
+  }
+  onPopupOpenChanged: if (popupOpen) reconcile()
+  Process {
+    running: root.counts[0] > 0 || root.counts[1] > 0
+    command: ["inotifywait", "-qm", "-e", "delete", "--format", "%f", "/var/lib/pacman"]
+    stdout: SplitParser {
+      onRead: data => { if (data === "db.lck") root.reconcile() }
+    }
+  }
   function launch() {
     if (offline || busy || !plan) return
     launchFailed = false
@@ -84,8 +98,10 @@ BarWidget {
     onExited: function(exitCode, exitStatus) {
       root.launchFailed = exitCode !== 0 && exitCode !== 3
       if (root.launchFailed) root.popupOpen = true
-      root.awaiting = exitCode === 0
-      Qt.callLater(root.schedule)
+      Qt.callLater(() => {
+        root.reconcile()
+        root.schedule()
+      })
     }
   }
 
@@ -112,7 +128,6 @@ BarWidget {
               || !Array.isArray(data.plugins) || data.plugins.length > 1000
               || !data.plugins.every(p => Array.isArray(p) && p.length === 3 && p.every(s => typeof s === "string" && s.length <= 255)))
             throw new Error("Invalid snapshot")
-          root.awaiting = false
           root.packages = data.packages
           root.inventory = data.plugins
           root.counts = data.counts
@@ -140,12 +155,12 @@ BarWidget {
     Timer {
       id: startDelay
       interval: Style.duration(120)
-      onTriggered: motion.ready = root.busy
+      onTriggered: motion.ready = root.animating
     }
     Connections {
       target: root
-      function onBusyChanged() {
-        if (root.busy) startDelay.restart()
+      function onAnimatingChanged() {
+        if (root.animating) startDelay.restart()
         else {
           startDelay.stop()
           motion.ready = false
@@ -194,7 +209,7 @@ BarWidget {
         }
       }
     }
-    active: !root.awaiting && root.total > 0
+    active: root.total > 0
     readonly property bool darkBar: foreground.hslLightness > 0.5
     activeColor: root.total >= 10 ? (darkBar ? "#ff636d" : "#b91435")
                : root.total >= 5 ? (darkBar ? "#ff943d" : "#bc4700")
@@ -254,7 +269,7 @@ BarWidget {
       }
       Flickable {
         id: details
-        visible: !root.awaiting && root.rows.length > 0
+        visible: root.rows.length > 0
         width: parent.width
         height: Math.min(Style.space(150), contentHeight)
         contentHeight: lines.implicitHeight
@@ -293,7 +308,7 @@ BarWidget {
       Button {
         id: updateAction
         width: parent.width
-        enabled: !root.offline && !root.busy && !root.awaiting && root.plan.length > 0
+        enabled: !root.offline && !root.busy && root.plan.length > 0
         active: enabled
         bordered: true
         text: tr.t("update")

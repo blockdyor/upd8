@@ -29,7 +29,7 @@ Left-click the arrows to see pending packages, versions and plugin revisions. Sc
 
 For plugin changes, read the diff and press Enter to skip or type the displayed 12-character commit prefix to approve an individual fast-forward. Treat all diff content as untrusted. Binary changes need separate review. upd8 never installs its own updates.
 
-The default interval is 12 hours from the last check. The bar reuses the saved result after reloads. Finishing an update session does not start a new check. Right-click for a fresh result or wait for the next scheduled check. Manual mode only checks on right-click. Offline prevents new checks and actions. Changing modes does not stop work already started. The icon spins during activity unless reduced motion is enabled.
+The default interval is 12 hours from the last check. The bar reuses the saved result after reloads. After an update session, on startup and when opening the popup, upd8 compares pending entries with locally installed versions. This preserves the network check schedule and keeps skipped updates visible. With inotify-tools installed, upd8 also reconciles pending Arch and AUR entries when pacman releases its database lock. Right-click for a fresh result or wait for the next scheduled check. Manual mode only checks on right-click. Offline prevents new checks and actions. Changing modes does not stop work already started. The icon spins during activity unless reduced motion is enabled.
 
 ## Privacy and security
 

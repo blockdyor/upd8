@@ -146,4 +146,34 @@ chmod +x "$tmp/bin/omarchy" "$tmp/bin/flatpak"
 if MOCK_RC=1 ./upd8.sh session sf; then exit 1; fi
 if ./upd8.sh session 's;false'; then exit 1; fi
 [[ $(cat "$tmp/actions") == 'system update' ]]
+
+# A completed update must disappear after a shell reload, even when the update
+# terminal never reported completion. Do not lose skipped or unknown sources.
+cat > "$tmp/bin/pacman" <<'PACMAN'
+#!/usr/bin/env bash
+[[ $1 == -Q ]] || exit 1
+if [[ -f $HOME/query-failed ]]; then exit 1; fi
+printf '%s\n' 'mise-bin 2026.12.13-1' 'pending 1' 'aur-sample 3'
+PACMAN
+cat > "$tmp/bin/flatpak" <<'LOCAL'
+#!/usr/bin/env bash
+[[ $1 == list ]] || exit 1
+printf 'org.example.App\t2\n'
+LOCAL
+chmod +x "$tmp/bin/pacman" "$tmp/bin/flatpak"
+cache="$XDG_CACHE_HOME/upd8/results.json"
+jq -cn --arg hash "${next:0:12}" '{
+  time: 12345, counts:[2,1,1,1],
+  packages:[["mise-bin 2026.12.12-1 → 2026.12.13-1","pending 1 → 2"],["aur-sample 2 → 3"],["org.example.App 2"]],
+  plugins:[["test.plugin","000000000000",$hash]]
+}' > "$cache"
+./upd8.sh cached > "$tmp/after"
+jq -e '.time==12345 and .counts==[1,0,0,0] and .packages==[["pending 1 → 2"],[],[]]' "$tmp/after"
+cmp "$cache" "$tmp/after"
+jq -cn '{time:12345,counts:[1,-1,0,0],packages:[["mise-bin 2026.12.12-1 → 2026.12.13-1"],[],[]],plugins:[]}' > "$cache"
+touch "$tmp/query-failed"
+./upd8.sh cached | jq -e '.counts==[1,-1,0,0]'
+rm "$tmp/query-failed"
+./upd8.sh cached | jq -e '.time==12345 and .counts==[0,-1,0,0]'
+[[ $(wc -l < "$tmp/checks") == 3 ]]
 echo PASS

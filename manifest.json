@@ -3,7 +3,7 @@
   "id": "io.github.blockdyor.upd8",
   "name": "upd8",
   "author": "blockdyor",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "license": "GPL-3.0-only",
   "description": "Check Arch, AUR and Flatpak updates and inspect Omarchy plugin diffs before approving a commit.",
   "kinds": ["bar-widget"],

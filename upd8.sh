@@ -58,6 +58,65 @@ scan_updates() (
   cat "$snapshot"
 )
 
+# Reconcile the previous network result with local state only. Never advance
+# its timestamp or treat a failed query as proof that an update succeeded.
+cached() (
+  local repo
+  [[ -s $snapshot ]] || exit 0
+  exec 9>"$cache/scan.lock" || exit 1
+  flock 9 || exit 1
+  if ! jq -e 'any(.counts[]; . > 0) or any(.plugins[]; .[1] != .[2])' "$snapshot" >/dev/null; then
+    head -c 4194304 "$snapshot"
+    exit
+  fi
+  work=$(mktemp -d "$cache/local.XXXXXXXX") || exit 1
+  trap 'rm -rf -- "$work"' EXIT
+  : > "$work/done"
+
+  if jq -e '.counts[0] > 0 or .counts[1] > 0' "$snapshot" >/dev/null &&
+      [[ ! -e /var/lib/pacman/db.lck ]] && pacman -Q > "$work/local" 2>/dev/null; then
+    # Compare only changed packages with Arch's version ordering.
+    jq -r '.packages[:2][][]' "$snapshot" | awk '
+      NR==FNR { installed[$1]=$2; next }
+      NF==4 && $3=="→" && ($1 in installed) && installed[$1]!=$2 {
+        print $1, installed[$1], $4
+      }' "$work/local" - |
+    while read -r name current target; do
+      if [[ $current == "$target" || $(vercmp "$current" "$target") == 1 ]]; then
+        printf '%s\n' "$name"
+      fi
+    done > "$work/done"
+  fi
+  : > "$work/apps"
+  if jq -e '.counts[2] > 0' "$snapshot" >/dev/null; then
+    flatpak list --columns=application,version 2>/dev/null | awk 'NF==2 {print $1, $2}' > "$work/apps" || : > "$work/apps"
+  fi
+  : > "$work/heads"
+  while read -r id tip; do
+    [[ $id =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $tip =~ ^[a-f0-9]{12}$ ]] || continue
+    repo="$plugins/$id"
+    [[ -e $repo/.git && ! -L $repo ]] || continue
+    head=$(git -C "$repo" rev-parse --verify HEAD 2>/dev/null) || continue
+    if [[ ${head:0:12} == "$tip" ]]; then echo "$id" >> "$work/heads"; fi
+  done < <(jq -r '.plugins[] | select(.[1]!=.[2]) | [.[0],.[2]] | @tsv' "$snapshot")
+
+  if [[ -s $work/done || -s $work/apps || -s $work/heads ]]; then
+    jq -c --rawfile completed "$work/done" --rawfile apps "$work/apps" --rawfile heads "$work/heads" '
+      def remaining($list): ($list|split("\n")|INDEX(.)) as $seen |
+        map(select($seen[split(" ")[0]] == null));
+      .packages[0] |= remaining($completed) |
+      .packages[1] |= remaining($completed) |
+      ($apps|split("\n")|INDEX(.)) as $installed |
+      .packages[2] |= map(select($installed[.] == null)) |
+      ($heads|split("\n")|INDEX(.)) as $updated |
+      .plugins |= map(if $updated[.[0]] then .[1]=.[2] else . end) |
+      .counts = [range(3) as $i | if .counts[$i]<0 then -1 else (.packages[$i]|length) end] +
+        [if .counts[3]<0 then -1 else ([.plugins[] | select(.[1]!=.[2])]|length) end]
+    ' "$snapshot" > "$work/result" && mv "$work/result" "$snapshot"
+  fi
+  head -c 4194304 "$snapshot"
+)
+
 gitp() {
   git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.version=2 -C "$dir" "$@"
 }
@@ -174,7 +233,7 @@ case ${1:-} in
     if [[ $plan == *f* ]]; then flatpak update || exit $?; fi
     if [[ $plan == *p* ]]; then bash "$0" review; fi
     ;;
-  cached) if [[ -s $snapshot ]]; then head -c 4194304 "$snapshot"; fi ;;
+  cached) cached ;;
   scheduled|refresh) scan_updates "$1" ;;
   check) scan_updates refresh | jq -r '.counts|join(" ")' ;;
   review)

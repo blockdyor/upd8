@@ -13,6 +13,5 @@
   "failed": "Terminal launch failed",
   "update": "Update",
   "confirm": "Review and confirm in the terminal",
-  "awaiting": "Awaiting next check",
   "self": "Review only · self-update disabled"
 }
