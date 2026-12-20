@@ -14,7 +14,7 @@ BarWidget {
   moduleName: "io.github.blockdyor.upd8"
   // Keep the version in the loaded component. Reading manifest.json would
   // report the new files even when the shell is still running older QML.
-  readonly property string widgetVersion: "0.2.1"
+  readonly property string widgetVersion: "0.2.2"
   Commons.ShellIpc {
     target: root.moduleName
     function version(): string { return root.widgetVersion }
@@ -105,19 +105,28 @@ BarWidget {
 
   // Resolve only the rows ListView needs, even for thousands of packages.
   function rowAt(index) {
-    if (index < 0) return ""
     for (const source of sources) {
-      if (index < source.rows.length) {
+      if (index >= 0 && index < source.rows.length) {
         const row = source.rows[index]
-        if (typeof row === "string")
-          return (source.action === "s" && source.name !== "AUR" ? "Arch" : source.name)
-            + " · " + row.replace(" ", "\n")
-        return source.name + " · " + row[0] + "\n" + (row[1] ? row[1] + " → " : "") + row[2]
-          + (source.action === "p" && row[0] === moduleName ? "\n" + tr.t("self") : "")
+        const prefix = (source.shortName ?? source.name) + "/"
+        if (typeof row === "string") {
+          const split = row.indexOf(" ")
+          return { name: prefix + (split < 0 ? row : row.slice(0, split)),
+                   version: split < 0 ? "" : row.slice(split + 1) }
+        }
+        return { name: prefix + row[0],
+                 version: (row[1] ? row[1] + " → " : "") + row[2]
+                   + (source.action === "p" && row[0] === moduleName ? "\n" + tr.t("self") : "") }
       }
       index -= source.rows.length
     }
-    return ""
+    return { name: "", version: "" }
+  }
+  function showSource(index) {
+    const first = sources.slice(0, index).reduce((sum, s) => sum + s.rows.length, 0)
+    verifying = false
+    // Wait for the details view to become visible and finish layout.
+    Qt.callLater(() => details.positionViewAtIndex(first, ListView.Beginning))
   }
   function validExtras(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false
@@ -318,6 +327,7 @@ BarWidget {
     contentHeight: card.fittedContentHeight(panel.implicitHeight)
     ColumnLayout {
       id: panel
+      readonly property bool compact: width < Style.space(240)
       anchors.fill: parent
       spacing: Style.space(8)
       component LabelText: Text {
@@ -330,72 +340,71 @@ BarWidget {
       Rectangle {
         id: banner
         Layout.fillWidth: true
-        implicitHeight: Math.max(Style.space(38), title.implicitHeight + Style.space(14))
+        implicitHeight: Math.max(Style.space(34), Math.max(title.implicitHeight, totalLabel.implicitHeight) + Style.space(12))
         readonly property color ink: trigger.active && trigger.useActiveColor ? trigger.activeColor : trigger.foreground
         radius: Style.cornerRadius
         clip: true
-        gradient: Gradient {
-          orientation: Gradient.Horizontal
-          GradientStop { position: 0; color: Util.alpha(banner.ink, 0.21) }
-          GradientStop { position: 0.5; color: Util.alpha(banner.ink, 0.07) }
-          GradientStop { position: 1; color: Util.alpha(banner.ink, 0.16) }
-        }
+        color: Util.alpha(Commons.Color.popups.text, 0.12)
 
-        // One clock for the whole field. Fixed positions keep the text clear
-        // and give reduced-motion users the same composition at rest.
+        // One-pixel points stay at fixed coordinates. Only brightness changes.
         Timer {
           id: twinkle
           property int frame: 0
-          interval: Style.duration(125)
+          interval: Style.duration(150)
           repeat: true
           running: root.popupOpen && !Style.reduceMotion
-          onTriggered: frame = (frame + 1) % 48
+          onTriggered: frame = (frame + 1) % 40
         }
         Repeater {
-          model: 29
-          delegate: LabelText {
+          id: stars
+          model: 18
+          delegate: Rectangle {
             required property int index
-            readonly property real phase: (index * 17 + twinkle.frame * (2 + index % 3)) % 48
-            readonly property real light: (1 - Math.cos(phase * Math.PI / 24)) / 2
-            readonly property real center: banner.width * (index + 0.5) / 29
-            readonly property bool edge: (center > title.x - Style.space(8) && center < title.x + title.width + Style.space(8))
-              || (center > totalLabel.x - Style.space(8) && center < totalLabel.x + totalLabel.width + Style.space(8))
-            readonly property bool bright: edge ? index % 5 === 1 : index % 3 !== 0
-            readonly property real inset: 0.10 + ((index * 3) % 7) * 0.012
-            x: Math.round(center - width / 2)
-            y: Math.round(banner.height * (edge ? (index % 2 ? 1 - inset : inset)
-              : 0.16 + ((index * 7) % 11) * 0.068) - height / 2)
-            text: !bright || light < 0.4 ? "·" : light < 0.8 ? "+" : "✦"
+            readonly property real phase: (index * 13 + twinkle.frame * (1 + index % 2)) * Math.PI / 20
+            readonly property bool nearText: x < title.x + title.width + Style.space(6)
+              || x > totalLabel.x - Style.space(6)
+            width: Math.max(1, Style.space(1))
+            height: width
+            x: Math.round(banner.width * ((index * 37 + 11) % 101) / 101)
+            y: Math.round((banner.height - height) * (nearText ? (index % 2 ? 0.88 : 0.12)
+              : 0.08 + ((index * index * 3 + 7 * index) % 31) / 36))
             color: banner.ink
-            opacity: (edge ? 0.16 : 0.28) + light * (edge ? 0.45 : 0.72)
-            font.pixelSize: bright && !edge ? Style.font.body : Style.font.caption
+            opacity: (nearText ? 0.6 : 1) * (0.36 + 0.21 * Math.cos(phase))
           }
         }
         LabelText {
-          id: title
+          id: prompt
           anchors.left: parent.left
-          anchors.leftMargin: Style.space(10)
+          anchors.leftMargin: Style.space(9)
           anchors.verticalCenter: parent.verticalCenter
-          text: root.symbol + "  upd8"
+          color: Commons.Color.accent
+          text: "❯"
+        }
+        LabelText {
+          id: title
+          anchors.left: prompt.right
+          anchors.leftMargin: Style.space(6)
+          anchors.verticalCenter: parent.verticalCenter
+          text: "upd8"
           font.bold: true
-          font.pixelSize: Style.font.subtitle // qmllint disable missing-property
         }
         LabelText {
           id: totalLabel
           anchors.right: parent.right
           anchors.rightMargin: Style.space(10)
           anchors.verticalCenter: parent.verticalCenter
-          width: Math.min(implicitWidth, Math.max(0, banner.width - title.width - Style.space(32)))
+          width: Math.min(implicitWidth, Math.max(0, banner.width - title.x - title.width - Style.space(16)))
           text: root.total || (root.counts.length && !root.partial) ? root.resultSummary : root.summary
           font.bold: true
-          fontSizeMode: Text.HorizontalFit
-          minimumPixelSize: Style.font.caption // qmllint disable missing-property
+          horizontalAlignment: Text.AlignRight
+          wrapMode: Text.Wrap
+          elide: Text.ElideNone
         }
       }
       Flickable {
         id: sourceView
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(overview.implicitHeight, Style.space(root.verifying ? 320 : 210))
+        Layout.preferredHeight: Math.min(overview.implicitHeight, Style.space(root.verifying ? 310 : 210))
         Layout.minimumHeight: Style.space(36)
         contentWidth: width
         contentHeight: overview.implicitHeight
@@ -432,34 +441,47 @@ BarWidget {
                 width: parent.width
                 visible: root.verifying
                 opacity: 0.8
-                text: sourceRow.modelData.check
+                font.pixelSize: Style.font.bodySmall
+                text: "$ " + sourceRow.modelData.check
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
               }
+              readonly property bool pending: modelData.rows.length > 0
+              LabelText {
+                id: marker
+                text: sourceRow.modelData.failed ? "!" : sourceRow.pending ? "↑" : "·"
+                color: sourceRow.pending ? Commons.Color.accent : Commons.Color.popups.text
+                opacity: sourceRow.pending || sourceRow.modelData.failed ? 1 : 0.55
+              }
               LabelText {
                 id: sourceName
-                text: sourceRow.modelData.name
-                width: Math.max(0, parent.width - status.width - Style.space(5))
+                anchors.left: marker.right
+                anchors.leftMargin: Style.space(7)
+                text: panel.compact ? (sourceRow.modelData.shortName ?? sourceRow.modelData.name) : sourceRow.modelData.name
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                width: Math.max(0, parent.width - marker.width - status.width - Style.space(12))
               }
               LabelText {
                 id: status
                 anchors.right: parent.right
                 text: root.sourceStatus(sourceRow.modelData)
-                font.bold: sourceRow.modelData.rows.length > 0
-                opacity: font.bold ? 1 : 0.75
+                width: Math.min(implicitWidth, parent.width * (panel.compact ? 0.53 : 0.58))
+                horizontalAlignment: Text.AlignRight
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                font.bold: sourceRow.pending
+                color: sourceRow.pending ? Commons.Color.accent : Commons.Color.popups.text
+                opacity: sourceRow.pending ? 1 : 0.78
               }
               HoverHandler {
                 id: hover
-                cursorShape: status.font.bold ? Qt.PointingHandCursor : Qt.ArrowCursor
+                cursorShape: sourceRow.pending ? Qt.PointingHandCursor : Qt.ArrowCursor
               }
               PanelToolTip { visible: !root.verifying && hover.hovered; text: sourceRow.modelData.check }
               TapHandler {
-                enabled: status.font.bold
-                onTapped: {
-                  root.verifying = false
-                  const first = root.sources.slice(0, sourceRow.index).reduce((sum, s) => sum + s.rows.length, 0)
-                  details.positionViewAtIndex(first, ListView.Beginning)
-                }
+                enabled: sourceRow.pending
+                onTapped: root.showSource(sourceRow.index)
               }
             }
           }
@@ -478,7 +500,7 @@ BarWidget {
         Layout.fillWidth: true
         Layout.minimumHeight: Math.min(Style.space(40), contentHeight)
         Layout.preferredHeight: Math.min(Style.space(150), Math.max(1, contentHeight))
-        spacing: Style.space(7)
+        spacing: Style.space(5)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         model: root.total
@@ -487,20 +509,39 @@ BarWidget {
           policy: details.contentHeight > details.height ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
           minimumSize: 0.08
         }
-        delegate: LabelText {
+        delegate: Column {
+          id: entry
           required property int index
+          readonly property var row: root.rowAt(index)
           width: details.width - scroll.width - Style.space(4)
-          text: root.rowAt(index)
-          wrapMode: Text.WrapAnywhere
-          elide: Text.ElideNone
+          LabelText {
+            width: entry.width
+            text: entry.row.name
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+          }
+          LabelText {
+            width: entry.width
+            visible: text.length > 0
+            text: entry.row.version
+            leftPadding: Style.space(14)
+            font.pixelSize: Style.font.bodySmall
+            opacity: 0.8
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+          }
         }
       }
       RowLayout {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         visible: root.verifying
         Button {
           text: tr.t("files")
-          bordered: true
+          focusable: true
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          horizontalPadding: Style.space(3)
           onClicked: {
             root.close()
             Qt.openUrlExternally(Qt.resolvedUrl("."))
@@ -509,6 +550,10 @@ BarWidget {
         Item { Layout.fillWidth: true }
         Button {
           text: tr.t("back")
+          focusable: true
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          horizontalPadding: Style.space(3)
           onClicked: root.verifying = false
         }
       }
@@ -518,57 +563,76 @@ BarWidget {
         text: visible ? tr.t(root.taskFailure) : ""
         wrapMode: Text.Wrap
       }
-      Item {
+      RowLayout {
         Layout.fillWidth: true
-        implicitHeight: Math.max(modeLabel.implicitHeight, info.implicitHeight)
+        Layout.minimumWidth: 0
+        spacing: Style.space(4)
         opacity: 0.8
         LabelText {
-          id: modeLabel
-          anchors.verticalCenter: parent.verticalCenter
-          text: tr.t(root.offline ? "offline" : root.mode === "Manual" ? "manual" : "auto")
+          Layout.minimumWidth: 0
+          Layout.fillWidth: true
+          Layout.maximumWidth: implicitWidth
+          fontSizeMode: Text.HorizontalFit
+          minimumPixelSize: Style.font.caption
+          font.pixelSize: Style.font.bodySmall
+          text: tr.t(root.offline ? "offline" : root.mode === "Manual" ? "manual" : panel.compact ? "autoShort" : "auto")
         }
         Button {
-          id: info
-          anchors.left: modeLabel.right
-          anchors.leftMargin: Style.space(4)
-          anchors.verticalCenter: parent.verticalCenter
+          focusable: true
           horizontalPadding: Style.space(3)
           verticalPadding: 0
           iconText: "󰋽"
           tooltipText: tr.t(root.verifying ? "back" : "verifyHint")
           onClicked: root.verifying = !root.verifying
         }
+        Item { Layout.fillWidth: true }
         LabelText {
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
+          Layout.minimumWidth: 0
+          Layout.fillWidth: true
+          Layout.maximumWidth: implicitWidth
+          horizontalAlignment: Text.AlignRight
+          wrapMode: Text.Wrap
+          elide: Text.ElideNone
+          font.pixelSize: Style.font.bodySmall
           text: root.checked
         }
       }
       RowLayout {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         spacing: Style.space(6)
         Button {
           Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          opacity: enabled || root.busy ? 1 : 0.55
           enabled: root.loaded && !root.offline && !root.busy
-          bordered: true
-          text: root.checking ? tr.t("busy") : tr.t("check")
+          focusable: true
+          background: Util.alpha(Commons.Color.popups.text, 0.06)
+          text: root.checking ? tr.t("busy") : "[ " + tr.t("check") + " ]"
           tooltipText: tr.t(root.scope === "core" ? "coreHint" : "checkHint")
           onClicked: root.refresh()
         }
         Button {
           Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          opacity: enabled || root.busy ? 1 : 0.55
           enabled: !root.offline && !root.busy && root.plan.length > 0
           active: enabled
-          bordered: true
-          text: task.running ? tr.t("working") : tr.t("update")
+          focusable: true
+          background: Util.alpha(Commons.Color.popups.text, 0.06)
+          text: task.running ? tr.t("working") : "[ " + tr.t("update") + " ]"
           tooltipText: tr.t("confirm")
           onClicked: root.launch()
         }
       }
       RowLayout {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         Button {
           Layout.alignment: Qt.AlignLeft
+          Layout.minimumWidth: 0
+          Layout.fillWidth: true
+          Layout.maximumWidth: implicitWidth
           iconText: ""
           iconSize: Style.font.body
           text: tr.t("github") + "  "

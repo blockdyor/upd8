@@ -12,7 +12,7 @@ for file in "${OMARCHY_PATH:-/usr/share/omarchy}"/shell/*; do
 done
 cp -R BarWidget.qml i18n "$tmp/widget"
 # Expose the private views in this copy only.
-sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger' "$tmp/widget/BarWidget.qml"
+sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger\n  readonly property var testStars: stars' "$tmp/widget/BarWidget.qml"
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CACHE_HOME="$tmp/home/.cache" XDG_CONFIG_HOME="$tmp/home/.config"
 export PATH="$tmp/bin:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME="" QT_STYLE_OVERRIDE=""
 cat > "$tmp/widget/upd8.sh" <<'STUB'
@@ -29,7 +29,7 @@ echo "$@" >> "$HOME/toasts"
 NOTIFY
 chmod +x "$tmp/bin/omarchy-notification-send"
 jq -cn '{time:now|floor,counts:[5000,0,-1,-1],
-  packages:[["<img src=bad> 1 → 2"]+[range(1;5000) | "example-\(.) 1.0 → 2.0"],[],[]],
+  packages:[["<img> 1 → 2"]+[range(1;5000) | "example-\(.) 1.0 → 2.0"],[],[]],
   plugins:[["sample","123456789012","222222222222"],["unknown","?","?"]],
   extra:{firmware:[["System Firmware","1.2","1.3"]],mise:[],npm:[],uv:[],brew:[],snap:[]}}' > "$HOME/data"
 cat > "$tmp/config/shell.qml" <<QML
@@ -75,32 +75,42 @@ ShellRoot {
           app.check(w.total === 5002 && w.plan === "spw" && w.partial, "mixed sources")
           app.check(w.testTotal.text === "5002 updates · Incomplete" && !w.testTotal.truncated, "partial total")
           app.check(w.testList.height <= Style.space(150) && w.testList.contentItem.children.length < 100, "list size")
-          app.check(w.testList.itemAtIndex(0).textFormat === Text.PlainText, "plain text")
+          const first = w.testList.itemAtIndex(0)
+          app.check(first.children[0].textFormat === Text.PlainText && first.children[1].textFormat === Text.PlainText, "plain text")
+          app.check(first.row.name === "Arch/<img>" && first.row.version === "1 → 2", "package and version")
+          for (let i = 0; i < w.testStars.count; ++i) {
+            const star = w.testStars.itemAt(i)
+            app.check(star.width === Math.max(1, Style.space(1)) && star.height === star.width
+              && star.opacity <= 0.58 && Qt.colorEqual(star.color, w.testBanner.ink), "subtle star")
+          }
           app.check(w.summary.indexOf("<") === -1, "tooltip")
           app.check(Qt.colorEqual(w.testBanner.ink, w.testTrigger.activeColor), "header tracks active icon")
           app.check(w.testTwinkle.running === !Style.reduceMotion, "twinkle respects motion setting")
           app.originalWidth = w.implicitWidth
           app.originalHeight = w.testCard.contentHeight
-          w.testList.positionViewAtEnd()
+          w.verifying = true
           break
         case 3:
-          app.check(w.testList.itemAtIndex(5001).text.includes("System Firmware"), "last item")
-          w.refresh()
+          w.showSource(4)
           break
         case 4:
-          w.settings = {mode:"Manual",notifications:"Off"}
+          app.check(!w.verifying && w.testList.itemAtIndex(5001).row.name.includes("System Firmware"), "jump from commands to last source")
           w.refresh()
           break
         case 5:
+          w.settings = {mode:"Manual",notifications:"Off"}
+          w.refresh()
+          break
+        case 6:
           w.settings = {mode:"Manual"}
           w.refresh(true)
           break
-        case 6:
+        case 7:
           app.check(w.total === 0 && !w.plan && !w.partial, "empty")
           app.check(w.testTotal.text === "0 updates", "zero total")
           app.check(w.implicitWidth === app.originalWidth && w.testCard.contentHeight < app.originalHeight, "geometry")
           break
-        case 7:
+        case 8:
           app.check(Qt.colorEqual(w.testBanner.ink, w.testTrigger.foreground), "idle icon color")
           Style.reduceMotion = true
           app.check(!w.testTwinkle.running, "reduced motion stops twinkle")
@@ -109,7 +119,20 @@ ShellRoot {
           app.check(w.testTotal.text === "1 update", "singular total")
           w.inventory = [["io.github.blockdyor.upd8","123456789012","222222222222"]]
           w.packages = [[], [], []]
-          app.check(w.plan === "p" && w.total === 1 && w.rowAt(0).includes("Approve the upd8 commit"), "self review")
+          app.check(w.plan === "p" && w.total === 1 && w.rowAt(0).version.includes("Approve the upd8 commit"), "self review")
+          Style.fontBaseSize = 16
+          w.testCard.contentWidth = 270
+          w.lastCheck = Date.now()
+          w.settings = {mode:"Every 12 hours"}
+          w.extra = {firmware:"unsupported"}
+          w.inventory = []
+          w.packages = [["example " + "1".repeat(90) + " → 2"], [], []]
+          w.counts = [1,0,0,-1]
+          break
+        case 9:
+          app.check(w.testBanner.width <= w.testBanner.parent.width, "large text fits narrow popup")
+          const longVersion = w.testList.itemAtIndex(0).children[1]
+          app.check(!longVersion.truncated && longVersion.lineCount > 1, "long version wraps")
           w.popupOpen = false
           app.check(!w.testTwinkle.running, "closing stops twinkle")
           console.log("WIDGET_PASS")

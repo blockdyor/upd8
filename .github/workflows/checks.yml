@@ -40,4 +40,5 @@ jobs:
           /usr/lib/qt6/bin/qmllint -W 0 -I .. BarWidget.qml
           omarchy-plugin-validate "$PWD"
           bash tests/check.sh
+          bash tests/providers.sh
           OMARCHY_PATH="$PWD/../runtime" bash tests/widget.sh

@@ -20,6 +20,7 @@ git -C "$dir" remote set-url origin https://github.com/example/plugin.git
 cat > "$tmp/bin/git" <<'GIT'
 #!/usr/bin/env bash
 if [[ " $* " == *" fetch "* || " $* " == *" ls-remote "* ]]; then
+  if [[ -e $HOME/no-network ]]; then touch "$HOME/unexpected-network"; exit 1; fi
   export GIT_ALLOW_PROTOCOL=file
   exec /usr/bin/git -c "url.$HOME/source.insteadOf=https://github.com/example/plugin.git" \
     -c "url.$HOME/source.insteadOf=https://github.com/blockdyor/upd8.git" "$@"
@@ -68,6 +69,10 @@ exec 3<>"$tmp/in"
 pid=$!
 for _ in {1..100}; do grep -q 'Enter to skip' "$tmp/log" && break; sleep .05; done
 grep -q 'Enter to skip' "$tmp/log" || { cat "$tmp/log"; exit 1; }
+# Another bar must not open a second approval or race the active review.
+if ./upd8.sh review <<<"${target:0:12}" > "$tmp/concurrent"; then exit 1; fi
+grep -q 'already in progress' "$tmp/concurrent"
+[[ $(head_id) == "$base" ]]
 echo 'more' >> "$tmp/source/file"
 next=$(commit)
 echo "${target:0:12}" >&3
@@ -283,7 +288,7 @@ git -C "$dir" remote set-url origin https://github.com/example/plugin.git
 cat > "$tmp/bin/omarchy-shell" <<'RELOAD'
 #!/bin/bash
 case "$*" in
-  "shell reloadPlugins") echo "$*" >> "$HOME/actions" ;;
+  "shell reloadPlugins") echo "$*" >> "$HOME/actions"; [[ ! -e $HOME/reload-failed ]] ;;
   "io.github.blockdyor.upd8 version")
     if [[ -e $HOME/stale ]] && ! grep -q '^system restart shell$' "$HOME/actions"; then
       echo 0.1.4
@@ -299,8 +304,12 @@ printf 'review → test\033[31m\u202e\n' >> "$tmp/source/file"
 echo '# new version' >> "$tmp/source/upd8.sh"
 target=$(commit)
 prefix=${target:0:12}
+# A mismatched upd8 origin must never be queried, including during Check.
+touch "$tmp/no-network"
+"$dir/upd8.sh" refresh core | jq -e '.counts[3]==-1 and .plugins[0][2]=="?"'
 if "$dir/upd8.sh" session p <<<"$prefix"; then exit 1; fi
-[[ $(head_id) == "$base" && ! -s $tmp/actions ]]
+[[ $(head_id) == "$base" && ! -s $tmp/actions && ! -e $tmp/unexpected-network ]]
+rm "$tmp/no-network"
 git -C "$dir" remote set-url origin https://github.com/blockdyor/upd8.git
 jq -cn --arg base "${base:0:12}" --arg tip "$prefix" '{
   time:12345,counts:[0,0,0,1],packages:[[],[],[]],
@@ -345,4 +354,20 @@ touch "$tmp/stale"
 jq '.plugins[0][1:] = ["000000000000","111111111111"] | .counts[3]=1' "$cache" > "$tmp/missing"
 mv "$tmp/missing" "$cache"
 "$dir/upd8.sh" cached | jq -e '.counts[3]==1'
+# Never offer approval for a version that could control terminal output.
+jq '.version = "1.0\u001b[31m"' manifest.json > "$tmp/source/manifest.json"
+bad=$(commit)
+if "$dir/upd8.sh" session p <<<"${bad:0:12}" > "$tmp/invalid"; then exit 1; fi
+grep -q 'Invalid upd8 version' "$tmp/invalid"
+[[ $(head_id) == "$newer" ]]
+# A completed checkout followed by an unconfirmed shell must fail the
+# session without continuing into any package command.
+cp manifest.json "$tmp/source/"
+echo '# valid change' >> "$tmp/source/upd8.sh"
+final=$(commit)
+: > "$tmp/actions"
+touch "$tmp/reload-failed"
+if MOCK_RC=1 "$dir/upd8.sh" session sp <<<"${final:0:12}" > "$tmp/unconfirmed"; then exit 1; fi
+grep -q 'Files installed' "$tmp/unconfirmed"
+[[ $(head_id) == "$final" && $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem restart shell' ]]
 echo PASS

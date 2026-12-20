@@ -170,6 +170,12 @@ identify() {
   [[ $(gitp config --get "branch.$branch.remote") == origin ]] || return 1
   ref=$(gitp config --get "branch.$branch.merge") || return 1
   [[ $ref == refs/heads/* ]] && git check-ref-format "$ref" || return 1
+  # Apply the same origin policy to scans and reviews before contacting GitHub.
+  if [[ $id == "$self" && ( ${url%.git} != https://github.com/blockdyor/upd8 ||
+      $branch != main || $ref != refs/heads/main ) ]]; then
+    echo 'Self-update requires the official upd8 repository on main.' >&2
+    return 1
+  fi
   base=$(gitp rev-parse --verify HEAD) || return 1
   remote_tip "$ref"
 }
@@ -228,10 +234,6 @@ inspect() (
   gitp status --short | review_output
   [[ $base != "$tip" ]] || { echo "Up to date."; exit 0; }
   if [[ $id == "$self" ]]; then
-    if [[ ${url%.git} != https://github.com/blockdyor/upd8 || $branch != main || $ref != refs/heads/main ]]; then
-      echo 'Self-update requires the official upd8 repository on main. Review this checkout manually.'
-      exit 1
-    fi
     echo 'Updating upd8 reloads the bar and may restart the Omarchy shell.'
   fi
   target=$tip
@@ -253,10 +255,14 @@ inspect() (
   gitp read-tree "$target"
   gitp checkout-index -a --prefix="$tmp/stage/"
   unset GIT_INDEX_FILE
-  jq -e --arg id "$id" '.id == $id' "$tmp/stage/manifest.json" >/dev/null
+  jq -se --arg id "$id" 'length == 1 and .[0].id == $id' "$tmp/stage/manifest.json" >/dev/null 2>&1 ||
+    { echo 'Invalid manifest or plugin ID mismatch. Refusing.'; exit 1; }
   omarchy-plugin-validate "$tmp/stage" 2>&1 | review_output
   if [[ $id == "$self" ]]; then
-    version=$(jq -er '.version | select(type=="string" and length>0)' "$tmp/stage/manifest.json")
+    # Only a short, printable version label may be echoed from the IPC query.
+    version=$(jq -er '.version | select(type=="string" and length>0 and length<=64
+      and (test("[^a-zA-Z0-9.+_-]") | not))' "$tmp/stage/manifest.json") ||
+      { echo 'Invalid upd8 version. Refusing.'; exit 1; }
     for file in upd8.sh providers.sh; do
       if [[ ! -f $tmp/stage/$file ]] || ! bash -n "$tmp/stage/$file" 2>/dev/null; then
         echo "Missing or invalid $file. Refusing."
@@ -278,11 +284,12 @@ inspect() (
   oldurl=$url oldbase=$base oldref=$ref oldbranch=$branch
   identify && clean && [[ $url == "$oldurl" && $ref == "$oldref" && $branch == "$oldbranch" &&
     $base == "$oldbase" && $tip == "$target" ]] || { echo 'State changed. Refusing.'; exit 1; }
-  gitp merge --quiet --ff-only --no-edit "$target" 2>&1 | review_output
+  gitp merge --quiet --ff-only --no-edit --no-overwrite-ignore "$target" 2>&1 | review_output
   [[ $(gitp rev-parse --verify HEAD) == "$target" ]] || { echo 'Unexpected installed commit.'; exit 1; }
   printf 'Applied %s at %s.\n' "$id" "${target:0:12}"
   if [[ $id == "$self" ]]; then
-    refresh_widget "$version"
+    # Do not let a newly started desktop shell inherit the review lock.
+    refresh_widget "$version" 8<&-
   fi
 )
 
@@ -349,6 +356,11 @@ case ${1:-} in
   scheduled|refresh) scan_updates "$1" "${2:-all}" ;;
   check) scan_updates refresh | jq -r '.counts|join(" ")' ;;
   review)
+    # A bar reload or another monitor may launch a second terminal. Never
+    # let two upd8 sessions approve or apply changes to the same plugins.
+    [[ -d $plugins ]] || exit 0
+    exec 8<"$plugins" || exit 1
+    flock -n 8 || { echo 'Plugin review already in progress.'; exit 1; }
     review_rc=0
     for dir in "$plugins"/*; do
       [[ -e $dir/.git ]] || continue

@@ -23,10 +23,10 @@ The popup footer shows the running widget version. After a self-update, upd8 rel
 
 1. Left-click the arrows. Use the info icon beside the check mode to inspect the commands and open the local plugin folder. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
 2. Select **Check** or right-click the icon. Checks query the configured providers. A fresh check with pending updates sends one transient Omarchy notification showing the total. Cached reads and empty results stay silent.
-3. The star banner shows the total across all checked sources. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
+3. The prompt at the top shows the total across all checked sources. Rows show `↑` for pending updates and `!` for failed checks. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
 4. Choose **Review**. Plugin review comes first so a kernel reboot cannot interrupt it. For package manager commands, type `y` to approve one or press Enter to skip. Each command can affect more packages than the last check showed. A command failure stops the sequence.
 
-The tray icon and [animated star header](stars.gif) share the same color. The stars twinkle only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
+The popup uses Omarchy’s theme and font. The tiny points in the [animated header](stars.gif) follow the tray icon color. They fade in place only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
 
 ## Coverage
 
@@ -69,6 +69,7 @@ Omarchy with Quickshell bar plugins, Bash, Git, jq, GNU coreutils, flock (util-l
 omarchy plugin validate "$PWD"
 shellcheck -x upd8.sh providers.sh tests/*.sh
 bash tests/check.sh
+bash tests/providers.sh
 bash tests/widget.sh
 ```
 
