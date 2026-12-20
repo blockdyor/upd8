@@ -1,15 +1,18 @@
 {
   "working": "Update session active",
-  "check": "Check for updates",
   "busy": "Checking…",
   "offline": "Offline",
-  "review": "Inspect plugins",
-  "system": "System + AUR",
   "plugins": "Plugins",
-  "unknown": "?  Source unavailable",
+  "unknown": "Unavailable",
   "manual": "Manual",
   "auto": "Every 12 hours",
   "unchecked": "Not checked",
   "total": "Updates",
-  "partial": "Incomplete"
+  "partial": "Incomplete",
+  "current": "Up to date",
+  "failed": "Terminal launch failed",
+  "update": "Update",
+  "confirm": "Review and confirm in the terminal",
+  "awaiting": "Awaiting next check",
+  "self": "Review only · self-update disabled"
 }

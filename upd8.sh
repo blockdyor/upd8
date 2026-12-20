@@ -1,34 +1,62 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 set -uo pipefail
-export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_NO_REPLACE_OBJECTS=1
+# Keep scan restrictions local. The system updater needs the user's
+# usual environment and file creation mask.
+if [[ ${1:-} != launch && ${1:-} != session ]]; then
+  export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_NO_REPLACE_OBJECTS=1
+  umask 077
+fi
 plugins="$HOME/.config/omarchy/plugins"
 shopt -s nullglob
-umask 077
 
-# yay -Qua exits 1 with no output when there are no AUR upgrades.
-# Keep diagnostics separate so a failed request never looks up to date.
-aur_count() (
-  local errors result rc
-  errors=$(mktemp) || { echo -1; return; }
-  trap 'rm -f -- "$errors"' EXIT
-  result=$(timeout 60 yay -Qua 2>"$errors" | awk 'NF { n++ } END { print n+0 }')
-  rc=$?
-  if ((rc == 0)); then echo "$result"
-  elif [[ $rc == 1 && $result == 0 && ! -s $errors ]]; then echo 0
-  else echo -1
-  fi
-)
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/upd8"
+snapshot="$cache/results.json"
 
-count() {
-  local result rc
-  result=$(timeout 60 "$@" 2>/dev/null | awk 'NF { n++ } END { print n+0 }')
+# Keep diagnostics out of the list. A failed source is different from zero.
+packages() {
+  local name=$1 rc
+  shift
+  timeout 60 "$@" 2>"$work/error" | awk 'NF { print substr($0,1,240); if (++n > 5000) exit 1 }' > "$work/$name"
   rc=$?
-  if ((rc == 0)); then echo "$result"
-  elif [[ $1 == checkupdates && $rc == 2 ]]; then echo 0
-  else echo -1
-  fi
+  if ((rc == 0)); then return; fi
+  if [[ $name == arch && $rc == 2 ]]; then return; fi
+  if [[ $name == aur && $rc == 1 && ! -s $work/aur && ! -s $work/error ]]; then return; fi
+  echo -1 > "$work/$name"
 }
+
+# Multiple bar instances can start together. Serialize and recheck freshness
+# inside the lock. Only an explicit refresh bypasses the 12-hour window.
+scan_updates() (
+  mkdir -p "$cache" || exit 1
+  exec 9>"$cache/scan.lock" || exit 1
+  flock 9 || exit 1
+  if [[ $1 == scheduled && -s $snapshot ]] &&
+      jq -e '(.time | type) == "number" and .time <= now and .time > now-43200 and (.counts|length) == 4' "$snapshot" >/dev/null; then
+    cat "$snapshot"
+    exit
+  fi
+  work=$(mktemp -d "$cache/scan.XXXXXXXX") || exit 1
+  trap 'rm -rf -- "$work"' EXIT
+  export CHECKUPDATES_DB="$cache/checkupdates"
+  packages arch checkupdates --nocolor
+  packages aur yay -Qua
+  packages flatpak flatpak remote-ls --updates --columns=application,version
+  check_plugins > "$work/plugins"
+  jq -cn --rawfile arch "$work/arch" --rawfile aur "$work/aur" \
+      --rawfile flatpak "$work/flatpak" --rawfile plugins "$work/plugins" '
+    def rows: split("\n") | map(select(length>0) | gsub("[[:cntrl:]]";" ") | sub(" -> ";" → "));
+    [$arch,$aur,$flatpak] | map(rows) as $sources |
+    ($plugins | rows | map(split(" "))) as $inventory |
+    ($inventory | map(select(.[2] != "?" and .[1] != .[2]))) as $changed |
+    {time:now|floor,
+     counts: (($sources|map(if .==["-1"] then -1 else length end)) +
+       [if any($inventory[]; .[2]=="?") then -1 else ($changed|length) end]),
+     packages: ($sources|map(if .==["-1"] then [] else . end)),
+     plugins: $inventory}' > "$work/results" || exit 1
+  mv "$work/results" "$snapshot" || exit 1
+  cat "$snapshot"
+)
 
 gitp() {
   git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.version=2 -C "$dir" "$@"
@@ -57,13 +85,15 @@ identify() {
 }
 
 check_plugins() {
-  local n=0 dir
+  local dir
   for dir in "$plugins"/*; do
     [[ -e $dir/.git ]] || continue
-    identify || { echo -1; return; }
-    if [[ $tip != "$base" ]]; then ((n+=1)); fi
+    if identify 2>/dev/null; then
+      printf '%s %s %s\n' "$id" "${base:0:12}" "${tip:0:12}"
+    elif [[ $id =~ ^[a-zA-Z0-9._-]+$ ]]; then
+      printf '%s ? ?\n' "$id"
+    fi
   done
-  echo "$n"
 }
 
 clean() {
@@ -77,7 +107,7 @@ inspect() (
   identify || { echo 'Unavailable or unsupported origin / branch.'; exit 1; }
   printf '%s\nInstalled  %s\nUpstream   %s\n' "$url" "$base" "$tip"
   gitp status --short | cat -v | sed 's/^/  | /'
-  [[ $base != "$tip" ]] || exit 0
+  [[ $base != "$tip" ]] || { echo "Up to date."; exit 0; }
   target=$tip
   timeout 60 git -C "$dir" -c core.hooksPath=/dev/null fetch --quiet --no-tags \
     --no-recurse-submodules origin "$ref" 2>&1 | cat -v | sed 's/^/  | /'
@@ -113,22 +143,19 @@ inspect() (
 # excluding the terminal's final "press any key" prompt.
 launch() (
   set -e
-  case $1 in
-    system) args=(omarchy update) ;;
-    flatpak) args=(flatpak update) ;;
-    review) args=(bash "$0" review) ;;
-    *) exit 2 ;;
-  esac
+  [[ $1 =~ ^s?f?p?$ && -n $1 ]] || exit 2
+  args=(bash "$0" session "$1")
   work=$(mktemp -d "${XDG_RUNTIME_DIR:?}/upd8.XXXXXXXX")
   trap 'rm -rf -- "$work"' EXIT
   # The positional parameters belong to the inner Bash process.
   # shellcheck disable=SC2016
   printf -v command '%q ' flock --close "$work/lock" bash -c \
-    'touch "$1/started" && shift && exec "$@"' upd8 "$work" "${args[@]}"
+    'state=$1; shift; touch "$state/started" || exit 1; "$@"; rc=$?; echo "$rc" > "$state/status"; exit "$rc"' upd8 "$work" "${args[@]}"
   omarchy-launch-floating-terminal-with-presentation "$command" </dev/null >/dev/null 2>&1 &
   for _ in {1..300}; do
     if [[ -e $work/started ]]; then
       flock "$work/lock" true
+      [[ -f $work/status && $(<"$work/status") == 0 ]] || exit 3
       exit 0
     fi
     sleep 0.1
@@ -138,13 +165,18 @@ launch() (
 
 case ${1:-} in
   launch) launch "${2:-}" ;;
-  check)
-    # Omarchy's own indicator can start at the same time. Keep its temporary
-    # pacman database and lock independent of our refresh.
-    export CHECKUPDATES_DB="${XDG_CACHE_HOME:-$HOME/.cache}/upd8/checkupdates"
-    printf '%s %s %s %s\n' "$(count checkupdates --nocolor)" "$(aur_count)" \
-      "$(count flatpak remote-ls --updates --columns=ref)" "$(check_plugins)"
+  session)
+    # Only the three fixed actions can be requested. No package name,
+    # URL or cached command is ever evaluated.
+    plan=${2:-}
+    [[ $plan =~ ^s?f?p?$ && -n $plan ]] || exit 2
+    if [[ $plan == *s* ]]; then omarchy update || exit $?; fi
+    if [[ $plan == *f* ]]; then flatpak update || exit $?; fi
+    if [[ $plan == *p* ]]; then bash "$0" review; fi
     ;;
+  cached) if [[ -s $snapshot ]]; then head -c 4194304 "$snapshot"; fi ;;
+  scheduled|refresh) scan_updates "$1" ;;
+  check) scan_updates refresh | jq -r '.counts|join(" ")' ;;
   review)
     for dir in "$plugins"/*; do
       [[ -e $dir/.git ]] || continue
@@ -154,5 +186,5 @@ case ${1:-} in
       if (( $? != 0 )); then echo 'Skipped.'; fi
     done
     ;;
-  *) echo 'Usage: upd8 check|review' >&2; exit 2 ;;
+  *) echo 'Usage: upd8.sh check|cached|scheduled|refresh|review' >&2; exit 2 ;;
 esac

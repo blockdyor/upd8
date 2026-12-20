@@ -1,15 +1,18 @@
 {
   "working": "Sessione in corso",
-  "check": "Cerca aggiornamenti",
   "busy": "Verifica…",
   "offline": "Offline",
-  "review": "Esamina plugin",
-  "system": "Sistema + AUR",
   "plugins": "Plugin",
-  "unknown": "?  Fonte non disponibile",
+  "unknown": "Non disponibile",
   "manual": "Manuale",
   "auto": "Ogni 12 ore",
   "unchecked": "Nessuna verifica",
   "total": "Aggiornamenti",
-  "partial": "Dati parziali"
+  "partial": "Dati parziali",
+  "current": "Aggiornato",
+  "failed": "Avvio del terminale non riuscito",
+  "update": "Aggiorna",
+  "confirm": "Verifica e conferma nel terminale",
+  "awaiting": "In attesa della prossima verifica",
+  "self": "Solo verifica · aggiornamento manuale"
 }

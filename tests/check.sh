@@ -95,7 +95,7 @@ sleep 0.4
 touch "$HOME/finished"
 FLATPAK
 chmod +x "$tmp/bin/"*
-./upd8.sh launch flatpak &
+./upd8.sh launch f &
 watcher=$!
 for _ in {1..100}; do [[ -e $tmp/active ]] && break; sleep .02; done
 [[ -e $tmp/active ]]
@@ -108,4 +108,42 @@ export CHECKUPDATES_DB="$tmp/official"
 [[ $(./upd8.sh check) == "0 0 -1 -1" ]]
 printf '#!/bin/bash\necho offline >&2\nexit 1\n' > "$tmp/bin/yay"
 [[ $(./upd8.sh check) == "0 -1 -1 -1" ]]
+
+# A reload, another bar instance and the 12-hour timer share one snapshot.
+cat > "$tmp/bin/checkupdates" <<'CHECK'
+#!/usr/bin/env bash
+echo check >> "$HOME/checks"
+echo 'sample 1.0 -> 1.1'
+CHECK
+rm "$XDG_CACHE_HOME/upd8/results.json"
+./upd8.sh scheduled > "$tmp/first" &
+first=$!
+./upd8.sh scheduled > "$tmp/second"
+wait "$first"
+cmp "$tmp/first" "$tmp/second"
+./upd8.sh cached | cmp "$tmp/first" -
+jq -e '.packages[0] == ["sample 1.0 → 1.1"] and .counts[0] == 1' "$tmp/first"
+[[ $(wc -l < "$tmp/checks") == 1 ]]
+jq '.time -= 43201' "$tmp/first" > "$XDG_CACHE_HOME/upd8/results.json"
+./upd8.sh scheduled >/dev/null
+./upd8.sh refresh >/dev/null
+[[ $(wc -l < "$tmp/checks") == 3 ]]
+
+# Use fake package managers to test exact command routing and cancellation.
+cat > "$tmp/bin/omarchy" <<'SYSTEM'
+#!/usr/bin/env bash
+echo "system $*" >> "$HOME/actions"
+exit "${MOCK_RC:-0}"
+SYSTEM
+cat > "$tmp/bin/flatpak" <<'FLATPAK'
+#!/usr/bin/env bash
+echo "flatpak $*" >> "$HOME/actions"
+FLATPAK
+chmod +x "$tmp/bin/omarchy" "$tmp/bin/flatpak"
+./upd8.sh session sf
+[[ $(cat "$tmp/actions") == $'system update\nflatpak update' ]]
+: > "$tmp/actions"
+if MOCK_RC=1 ./upd8.sh session sf; then exit 1; fi
+if ./upd8.sh session 's;false'; then exit 1; fi
+[[ $(cat "$tmp/actions") == 'system update' ]]
 echo PASS

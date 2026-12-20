@@ -22,7 +22,7 @@ BarWidget {
       default: return ""
     }
   }
-  readonly property string mode: settings?.mode ?? "Manual"
+  readonly property string mode: settings?.mode ?? "Every 12 hours"
   readonly property bool offline: mode === "Offline"
   readonly property int total: counts.reduce((sum, n) => sum + Math.max(n, 0), 0)
   readonly property bool partial: counts.includes(-1)
@@ -30,45 +30,103 @@ BarWidget {
 
   readonly property bool busy: scan.running || task.running
   readonly property string summary: task.running ? tr.t("working") : scan.running ? tr.t("busy")
+    : awaiting ? tr.t("awaiting")
     : !counts.length ? tr.t("unchecked")
     : counts.every(n => n < 0) ? tr.t("unknown")
+    : total === 0 && !partial ? tr.t("current")
     : tr.t("total") + " " + total + (partial ? "  ·  " + tr.t("partial") : "")
 
   function close() { popupOpen = false }
-  function refresh() {
-    if (!offline && !busy) scan.running = true
+  property double lastCheck: 0
+  property var packages: [[], [], []]
+  property var inventory: []
+  property bool loaded: false
+  property bool launchFailed: false
+  readonly property var changes: inventory.filter(p => p[2] !== "?" && p[1] !== p[2])
+  readonly property var rows: {
+    const names = ["Arch", "AUR", "Flatpak"]
+    const lines = []
+    packages.forEach((list, i) => list.forEach(line => {
+      const split = line.indexOf(" ")
+      lines.push(names[i] + " · " + (split < 0 ? line : line.slice(0, split) + "\n" + line.slice(split + 1)))
+    }))
+    return lines.concat(changes.map(p => p[0] + "\n" + p[1] + " → " + p[2]
+      + (p[0] === moduleName ? "\n" + tr.t("self") : "")))
   }
-  function launch(action) {
-    if (offline || busy) return
+
+  function schedule() {
+    clock.stop()
+    if (!loaded || mode !== "Every 12 hours" || busy) return
+    const delay = lastCheck + 43200000 - Date.now()
+    clock.interval = Math.max(100, Math.min(43200000, delay))
+    clock.start()
+  }
+  function refresh(automatic = false) {
+    if (offline || busy || !loaded) return
+    launchFailed = false
+    clock.stop()
+    scan.command = ["bash", root.script, automatic ? "scheduled" : "refresh"]
+    scan.running = true
+  }
+  readonly property string plan: (counts[0] > 0 || counts[1] > 0 ? "s" : "")
+    + (counts[2] > 0 ? "f" : "") + (changes.length ? "p" : "")
+  property bool awaiting: false
+  function launch() {
+    if (offline || busy || !plan) return
+    launchFailed = false
     close()
-    task.command = ["bash", root.script, "launch", action]
+    task.command = ["bash", root.script, "launch", root.plan]
     task.running = true
   }
 
   Process {
     id: task
     onExited: function(exitCode, exitStatus) {
-      if (exitCode === 0) Qt.callLater(root.refresh)
+      root.launchFailed = exitCode !== 0 && exitCode !== 3
+      if (root.launchFailed) root.popupOpen = true
+      root.awaiting = exitCode === 0
+      Qt.callLater(root.schedule)
     }
   }
 
   Commons.Translations { id: tr; directory: Qt.resolvedUrl("i18n") }
+  Component.onCompleted: scan.running = true
+  onModeChanged: schedule()
   Timer {
-    interval: 43200000
-    running: root.mode === "Every 12 hours"
-    triggeredOnStart: true
-    repeat: true
-    onTriggered: root.refresh()
+    id: clock
+    onTriggered: root.refresh(true)
   }
   Process {
     id: scan
-    command: ["bash", root.script, "check"]
+    command: ["bash", root.script, "cached"]
     stdout: StdioCollector {
       onStreamFinished: {
-        const output = text.trim()
-        root.counts = /^(?:-1|[0-9]{1,6})(?: (?:-1|[0-9]{1,6})){3}$/.test(output)
-          ? output.split(" ").map(Number) : [-1, -1, -1, -1]
-        root.checked = Qt.formatDateTime(new Date(), "MM-dd hh:mm")
+        try {
+          if (!text.trim() && !root.loaded) return
+          const data = JSON.parse(text)
+          if (!Number.isInteger(data.time) || data.time <= 0 || data.time * 1000 > Date.now()
+              || !Array.isArray(data.counts) || data.counts.length !== 4
+              || !data.counts.every(n => Number.isInteger(n) && n >= -1 && n <= 100000)
+              || !Array.isArray(data.packages) || data.packages.length !== 3
+              || !data.packages.every(a => Array.isArray(a) && a.length <= 5000 && a.every(s => typeof s === "string" && s.length <= 240))
+              || !Array.isArray(data.plugins) || data.plugins.length > 1000
+              || !data.plugins.every(p => Array.isArray(p) && p.length === 3 && p.every(s => typeof s === "string" && s.length <= 255)))
+            throw new Error("Invalid snapshot")
+          root.awaiting = false
+          root.packages = data.packages
+          root.inventory = data.plugins
+          root.counts = data.counts
+          root.lastCheck = data.time * 1000
+          root.checked = Qt.formatDateTime(new Date(root.lastCheck), "MM-dd hh:mm")
+        } catch (error) {
+          root.counts = [-1, -1, -1, -1]
+          root.packages = [[], [], []]
+          root.inventory = []
+          root.lastCheck = root.loaded ? Date.now() : 0
+        } finally {
+          root.loaded = true
+          Qt.callLater(root.schedule)
+        }
       }
     }
   }
@@ -136,7 +194,7 @@ BarWidget {
         }
       }
     }
-    active: root.total > 0
+    active: !root.awaiting && root.total > 0
     readonly property bool darkBar: foreground.hslLightness > 0.5
     activeColor: root.total >= 10 ? (darkBar ? "#ff636d" : "#b91435")
                : root.total >= 5 ? (darkBar ? "#ff943d" : "#bc4700")
@@ -189,58 +247,58 @@ BarWidget {
         }
       }
       Rectangle { width: parent.width; height: Style.space(2); color: "#f7931a" }
-      LabelText { width: parent.width; text: root.summary; font.bold: true }
-      Repeater {
-        model: ["Arch Linux", "AUR", "Flatpak", tr.t("plugins")]
-        delegate: Item {
-          id: provider
-          required property string modelData
-          required property int index
-          width: panel.width
-          implicitHeight: name.implicitHeight
-          LabelText { id: name; text: provider.modelData }
-          LabelText {
-            anchors.right: parent.right
-            font.bold: true
-            text: root.counts.length ? (root.counts[provider.index] < 0 ? "?" : String(root.counts[provider.index])) : "—"
+      LabelText {
+        width: parent.width
+        text: root.summary
+        font.bold: true
+      }
+      Flickable {
+        id: details
+        visible: !root.awaiting && root.rows.length > 0
+        width: parent.width
+        height: Math.min(Style.space(150), contentHeight)
+        contentHeight: lines.implicitHeight
+        contentWidth: width
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        onContentHeightChanged: contentY = 0
+        Column {
+          id: lines
+          width: parent.width
+          spacing: Style.space(7)
+          Repeater {
+            model: root.rows
+            delegate: LabelText {
+              required property string modelData
+              width: lines.width
+              text: modelData
+              wrapMode: Text.WrapAnywhere
+              elide: Text.ElideNone
+            }
           }
         }
       }
+      LabelText { visible: root.launchFailed; text: tr.t("failed") }
       LabelText {
         width: parent.width
         text: tr.t(root.offline ? "offline" : root.mode === "Manual" ? "manual" : "auto") + "   " + root.checked
       }
-      LabelText { visible: root.partial; text: tr.t("unknown") }
-      Button {
+      LabelText {
+        visible: root.partial
         width: parent.width
-        bordered: true
-        enabled: !root.offline && !root.busy
-        text: tr.t(scan.running ? "busy" : "check")
-        onClicked: root.refresh()
-      }
-      Row {
-        width: parent.width
-        spacing: Style.space(6)
-        enabled: !root.offline && !root.busy
-        Button {
-          width: (parent.width - parent.spacing) / 2
-          bordered: true
-          text: tr.t("system")
-          onClicked: root.launch("system")
-        }
-        Button {
-          width: (parent.width - parent.spacing) / 2
-          bordered: true
-          text: "Flatpak"
-          onClicked: root.launch("flatpak")
-        }
+        wrapMode: Text.Wrap
+        text: tr.t("unknown") + " " + ["Arch", "AUR", "Flatpak", tr.t("plugins")]
+          .filter((name, i) => root.counts[i] < 0).join(", ")
       }
       Button {
+        id: updateAction
         width: parent.width
+        enabled: !root.offline && !root.busy && !root.awaiting && root.plan.length > 0
+        active: enabled
         bordered: true
-        enabled: !root.offline && !root.busy
-        text: tr.t("review")
-        onClicked: root.launch("review")
+        text: tr.t("update")
+        tooltipText: tr.t("confirm")
+        onClicked: root.launch()
       }
     }
   }

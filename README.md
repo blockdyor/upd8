@@ -2,7 +2,7 @@
 
 **Review the diff. Choose the commit.** A small Omarchy bar widget by [blockdyor](https://github.com/blockdyor).
 
-<p align="center"><img src="preview.png" width="420" alt="upd8 popup with illustrative counts and three separate update actions"></p>
+<p align="center"><img src="preview.png" width="420" alt="upd8 showing a package version change and one Update button"></p>
 
 ## Install
 
@@ -14,7 +14,7 @@ omarchy plugin add https://github.com/blockdyor/upd8.git --enable
 
 ## Usage
 
-Left-click the arrows to open the panel. Right-click to check for updates. A dash means unchecked, a question mark means unavailable. Hover for the total or open the panel for individual counts. The icon always occupies one bar slot. Its color indicates the number of known updates, regardless of severity.
+Left-click the arrows to see pending packages, versions and plugin revisions. Scroll for longer lists. Right-click the bar icon to check now. The icon color reflects the number of known updates, regardless of severity.
 
 | Known updates | Icon |
 | --- | --- |
@@ -23,17 +23,15 @@ Left-click the arrows to open the panel. Right-click to check for updates. A das
 | 5–9 | Orange |
 | 10+ | Red |
 
-The tooltip identifies incomplete checks. The time records the last check attempt. Checks and update sessions launched through upd8 spin the arrows unless reduced motion is enabled. A completed session triggers another check unless offline.
+**Update** opens a terminal for the sources with pending changes. Arch and AUR use the full `omarchy update` workflow. Flatpak uses `flatpak update`. The current package transaction may differ from the last check. Review the terminal prompts before proceeding.
 
-- **System + AUR** opens `omarchy update` in a terminal. Omarchy controls the system upgrade.
-- **Flatpak** opens `flatpak update` with its normal prompts.
-- **Inspect plugins** compares installed commits with their tracked branches. Read the terminal output and press Enter to skip. Type the displayed 12-character prefix to approve an individual fast-forward. Treat all diff content as untrusted. Binary changes need separate review.
+For plugin changes, read the diff and press Enter to skip or type the displayed 12-character commit prefix to approve an individual fast-forward. Treat all diff content as untrusted. Binary changes need separate review. upd8 never installs its own updates.
 
-Choose Classic, Flat, Vertical or Fine arrows and set the check schedule in the widget settings. Manual is the default. Every 12 hours checks when loaded and periodically afterwards. Offline prevents new checks and actions and retains the current session's counts. Switching modes does not stop work already started.
+The default interval is 12 hours from the last check. The bar reuses the saved result after reloads. Finishing an update session does not start a new check. Right-click for a fresh result or wait for the next scheduled check. Manual mode only checks on right-click. Offline prevents new checks and actions. Changing modes does not stop work already started. The icon spins during activity unless reduced motion is enabled.
 
 ## Privacy and security
 
-No analytics, proxy service or unattended installs. Checks contact configured package sources and GitHub. Arch checks use a separate database under `$XDG_CACHE_HOME/upd8/checkupdates` (usually `~/.cache/upd8/checkupdates`) so they can run alongside the Omarchy indicator. Plugin checks use Git remote refs. A different tip counts as a change even if the histories diverge. Inspecting fetches code and shows commit subjects and diffs. Only GitHub HTTPS origins tracking an origin branch in the standard Omarchy plugin directory are supported. Non-Git folders are skipped.
+No analytics, proxy service or unattended installs. The private local cache in `~/.cache/upd8/results.json` (or under `$XDG_CACHE_HOME`) stores the timestamp, counts, pending package names and versions, and Git plugin IDs with abbreviated commit hashes. Checks contact configured package sources and GitHub. Arch checks use a separate database under `$XDG_CACHE_HOME/upd8/checkupdates` (usually `~/.cache/upd8/checkupdates`) so they can run alongside the Omarchy indicator. Plugin checks use Git remote refs. A different tip counts as a change even if the histories diverge. Inspecting fetches code and shows commit subjects and diffs. Only GitHub HTTPS origins tracking an origin branch in the standard Omarchy plugin directory are supported. Non-Git folders are skipped.
 
 upd8 refuses to apply its own updates. Other updaters can still change it. Review [the security model](SECURITY.md) before use.
 
