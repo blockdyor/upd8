@@ -10,15 +10,18 @@ chmod 700 "$tmp/run"
 for file in "${OMARCHY_PATH:-/usr/share/omarchy}"/shell/*; do
   [[ $file == */shell.qml ]] || ln -s "$file" "$tmp/config/"
 done
-cp -R BarWidget.qml i18n "$tmp/widget"
+# The shell caches QML by URL. Every release needs a distinct entry point.
+widget=$(jq -er .entryPoints.barWidget manifest.json)
+[[ $widget == "BarWidget_$(jq -r '.version | gsub("[.]";"_")' manifest.json).qml" ]]
+cp -R "$widget" i18n "$tmp/widget"
 # Expose the private views in this copy only.
-sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger\n  readonly property var testStars: stars' "$tmp/widget/BarWidget.qml"
+sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger\n  readonly property var testStars: stars' "$tmp/widget/$widget"
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CACHE_HOME="$tmp/home/.cache" XDG_CONFIG_HOME="$tmp/home/.config"
 export PATH="$tmp/bin:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME="" QT_STYLE_OVERRIDE=""
 cat > "$tmp/widget/upd8.sh" <<'STUB'
 case $1 in
   cached) cat "$HOME/data" ;;
-  refresh) jq '.fresh=true' "$HOME/data" ;;
+  refresh) sleep 0.6; jq '.fresh=true' "$HOME/data" ;;
   scheduled) echo '{"fresh":true,"time":1,"counts":[0,0,0,0],"packages":[[],[],[]],"plugins":[]}' ;;
   *) exit 1 ;;
 esac
@@ -42,6 +45,7 @@ ShellRoot {
   property int step: 0
   property int originalWidth
   property int originalHeight
+  property bool sawChecking: false
   function check(condition, message) {
     if (!condition) {
       console.error("FAILED", message)
@@ -59,10 +63,11 @@ ShellRoot {
     repeat: true
     onTriggered: {
       const w = app.w
+      if (w && w.checking && w.testTotal.text === "Checking…") app.sawChecking = true
       if (w && (!w.loaded || w.busy)) return
       switch (app.step++) {
         case 0:
-          const c = Qt.createComponent("file://$tmp/widget/BarWidget.qml")
+          const c = Qt.createComponent("file://$tmp/widget/$widget")
           app.check(c.status === Component.Ready, c.errorString())
           app.w = c.createObject(host, {height:32, settings:{mode:"Manual"}})
           break
@@ -91,13 +96,14 @@ ShellRoot {
           w.verifying = true
           break
         case 3:
-          w.showSource(4)
+          w.showSource(w.sources.findIndex(s => s.action === "w"))
           break
         case 4:
           app.check(!w.verifying && w.testList.itemAtIndex(5001).row.name.includes("System Firmware"), "jump from commands to last source")
           w.refresh()
           break
         case 5:
+          app.check(app.sawChecking, "refresh hides stale count")
           w.settings = {mode:"Manual",notifications:"Off"}
           w.refresh()
           break
@@ -107,7 +113,7 @@ ShellRoot {
           break
         case 7:
           app.check(w.total === 0 && !w.plan && !w.partial, "empty")
-          app.check(w.testTotal.text === "0 updates", "zero total")
+          app.check(w.testTotal.text === "0 pending", "empty queue")
           app.check(w.implicitWidth === app.originalWidth && w.testCard.contentHeight < app.originalHeight, "geometry")
           break
         case 8:
@@ -115,11 +121,16 @@ ShellRoot {
           Style.reduceMotion = true
           app.check(!w.testTwinkle.running, "reduced motion stops twinkle")
           Style.reduceMotion = false
+          w.extra = {npm:[["npm","10.0.0","10.1.0"]]}
+          app.check(w.plan === "n" && w.total === 1 && w.testTotal.text === "1 update"
+            && w.rowAt(0).version === "10.0.0 → 10.1.0", "global npm alone counts with all core sources at zero")
+          w.extra = {npm:[]}
+          app.check(w.total === 0 && !w.plan && w.testTotal.text === "0 pending", "npm completed")
           w.packages = [["sample 1 → 2"], [], []]
           app.check(w.testTotal.text === "1 update", "singular total")
           w.inventory = [["io.github.blockdyor.upd8","123456789012","222222222222"]]
           w.packages = [[], [], []]
-          app.check(w.plan === "p" && w.total === 1 && w.rowAt(0).version.includes("Approve the upd8 commit"), "self review")
+          app.check(w.plan === "p" && w.total === 1 && w.rowAt(0).version.includes("Type y in the terminal"), "self review")
           Style.fontBaseSize = 16
           w.testCard.contentWidth = 270
           w.lastCheck = Date.now()

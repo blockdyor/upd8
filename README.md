@@ -17,20 +17,22 @@ omarchy plugin add https://github.com/blockdyor/upd8.git --enable
 
 **Upgrading from 0.2.0 or earlier?** Those versions stop at “Self-update disabled.” Run `omarchy plugin update io.github.blockdyor.upd8` once and review the changes before confirming. Starting with 0.2.1, upd8 can review and apply its own updates.
 
-The popup footer shows the running widget version. After a self-update, upd8 reloads the plugins and checks `omarchy-shell io.github.blockdyor.upd8 version`. If the bar still runs old code or cannot confirm the version, upd8 restarts the Omarchy shell once and checks again. For upgrades from older versions, run `omarchy restart shell` if the old controls persist. Existing settings and cached results carry over. Use **Check** to include newly supported sources.
+**Upgrading from 0.2.1 or 0.2.2?** The installed version asks for the displayed 12-character commit prefix one last time. Starting with 0.2.3, type `y` and press Enter to approve.
+
+The popup footer shows the running widget version. Each release uses a distinct QML filename so the shell can load it without reusing the previous widget. After a self-update, upd8 reloads the plugins and checks `omarchy-shell io.github.blockdyor.upd8 version`. If the bar still runs old code or cannot confirm the version, upd8 restarts the Omarchy shell once and checks again. For upgrades from older versions, run `omarchy restart shell` if the old controls persist. Existing settings and cached results carry over. Use **Check** to include newly supported sources.
 
 ## Review a machine
 
 1. Left-click the arrows. Use the info icon beside the check mode to inspect the commands and open the local plugin folder. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
 2. Select **Check** or right-click the icon. Checks query the configured providers. A fresh check with pending updates sends one transient Omarchy notification showing the total. Cached reads and empty results stay silent.
-3. The prompt at the top shows the total across all checked sources. Rows show `↑` for pending updates and `!` for failed checks. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
-4. Choose **Review**. Plugin review comes first so a kernel reboot cannot interrupt it. For package manager commands, type `y` to approve one or press Enter to skip. Each command can affect more packages than the last check showed. A command failure stops the sequence.
+3. The prompt at the top shows the total across all checked sources. Sources with pending updates appear first. Rows show `↑` for pending updates and `!` for failed checks. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
+4. Choose **Review**. Plugin review comes first so a kernel reboot cannot interrupt it. Type `y` and press Enter to approve each plugin or package manager command. Press Enter alone to skip. Each command can affect more packages than the last check showed. A command failure stops the sequence.
 
 The popup uses Omarchy’s theme and font. The tiny points in the [animated header](stars.gif) follow the tray icon color. They fade in place only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
 
 ## Coverage
 
-**Core only** checks the first four rows. **All installed** also detects the listed tools on the shell’s PATH and reports whether firmware checks are available. It does not install missing checkers.
+**Core only** checks Arch, AUR, Flatpak and Omarchy plugins. **All installed** also detects the listed tools on the shell’s PATH and reports whether firmware checks are available. It does not install missing checkers.
 
 | Source | Check | Action after approval |
 | --- | --- | --- |
@@ -45,11 +47,13 @@ The popup uses Omarchy’s theme and font. The tiny points in the [animated head
 | Homebrew | `brew outdated` using available metadata, with auto-update disabled | `brew upgrade` |
 | Snap | `snap refresh --list` | `snap refresh` |
 
+The count shows pending updates. For npm, one top-level global package counts once, even when npm changes many dependencies during installation. A successful update disappears from the count when upd8 confirms the installed version.
+
 Coverage depends on the installed tool versions, active runtimes, configured registries and vendor support. Project dependencies, containers, manually downloaded software and unlisted package managers are outside these checks. A successful system update can include AUR and mise even in Core only mode.
 
 [Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. **No supported devices** means fwupd found no supported devices in the available metadata. **Up to date** only covers the devices it can check. If needed, install `fwupd` separately with `omarchy pkg add fwupd`. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
 
-For each plugin, including upd8, the terminal shows the installed and upstream commits, recent commit subjects and a short file summary. Type `d` to read the full text diff. Press Enter to skip or type the displayed 12-character commit prefix to approve that exact fast-forward. Treat diff content as untrusted. Binary changes need separate review. A failed review stops the package commands. Skipped updates stay pending.
+The terminal shows each plugin’s repository, short commit IDs and change summary. Type `d` for the full commit IDs, recent commit subjects and text diff. You can then approve with `y` or skip with Enter. If the remote commit changes before approval, upd8 stops and asks you to review again. Treat diff content as untrusted. Binary changes need separate review. A failed review stops the package commands. Skipped updates stay pending.
 
 ## Privacy and settings
 
@@ -71,6 +75,7 @@ shellcheck -x upd8.sh providers.sh tests/*.sh
 bash tests/check.sh
 bash tests/providers.sh
 bash tests/widget.sh
+bash tests/tools-widget.sh
 ```
 
 Tests use temporary repositories, mock providers, an offscreen widget and a stand-in notification command. The screenshots use sample data. GitHub Actions also runs qmllint and Gitleaks. [SonarQube Cloud](https://sonarcloud.io/dashboard?id=blockdyor_upd8) analyzes supported files separately.
