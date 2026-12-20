@@ -67,6 +67,7 @@ ShellRoot {
           app.w = c.createObject(host, {height:32, settings:{mode:"Manual"}})
           break
         case 1:
+          app.check(w.widgetVersion === "$(jq -r .version manifest.json)", "widget version matches manifest")
           app.check(!w.testTwinkle.running, "closed header is idle")
           w.popupOpen = true
           break
@@ -106,6 +107,9 @@ ShellRoot {
           Style.reduceMotion = false
           w.packages = [["sample 1 → 2"], [], []]
           app.check(w.testTotal.text === "1 update", "singular total")
+          w.inventory = [["io.github.blockdyor.upd8","123456789012","222222222222"]]
+          w.packages = [[], [], []]
+          app.check(w.plan === "p" && w.total === 1 && w.rowAt(0).includes("Approve the upd8 commit"), "self review")
           w.popupOpen = false
           app.check(!w.testTwinkle.running, "closing stops twinkle")
           console.log("WIDGET_PASS")
