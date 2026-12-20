@@ -29,22 +29,22 @@ printf '#!/bin/bash\nexit 2\n' > "$tmp/bin/checkupdates"
 printf '#!/bin/bash\necho "<img src=bad>"\n' > "$tmp/bin/yay"
 printf '#!/bin/bash\nexit 1\n' > "$tmp/bin/flatpak"
 chmod +x "$tmp/bin/"*
-[[ $(./upd8 check) == "0 1 -1 0" ]]
+[[ $(./upd8.sh check) == "0 1 -1 0" ]]
 echo 'example' > "$tmp/source/file"
 target=$(commit)
-[[ $(./upd8 check) == "0 1 -1 1" ]]
+[[ $(./upd8.sh check) == "0 1 -1 1" ]]
 head_id() { git -C "$dir" rev-parse HEAD; }
-./upd8 review <<<no
+./upd8.sh review <<<no
 [[ $(head_id) == "$base" ]]
 touch "$dir/extra"
-./upd8 review <<<"${target:0:12}"
+./upd8.sh review <<<"${target:0:12}"
 [[ $(head_id) == "$base" ]]
 rm "$dir/extra"
 mkfifo "$tmp/in"
 exec 3<>"$tmp/in"
-./upd8 review < "$tmp/in" > "$tmp/log" &
+./upd8.sh review < "$tmp/in" > "$tmp/log" &
 pid=$!
-for i in {1..100}; do grep -q 'Enter to skip' "$tmp/log" && break; sleep .05; done
+for _ in {1..100}; do grep -q 'Enter to skip' "$tmp/log" && break; sleep .05; done
 grep -q 'Enter to skip' "$tmp/log" || { cat "$tmp/log"; exit 1; }
 echo 'more' >> "$tmp/source/file"
 next=$(commit)
@@ -52,6 +52,24 @@ echo "${target:0:12}" >&3
 wait "$pid"
 grep -q 'State changed' "$tmp/log"
 [[ $(head_id) == "$base" ]]
-./upd8 review <<<"${next:0:12}"
+./upd8.sh review <<<"${next:0:12}"
 [[ $(head_id) == "$next" ]]
+
+# A new link or a missing entry point must never reach the live checkout.
+refuse() {
+  local candidate
+  candidate=$(commit)
+  ./upd8.sh review <<<"${candidate:0:12}"
+  [[ $(head_id) == "$next" ]]
+}
+ln -s file "$tmp/source/link"
+refuse
+rm "$tmp/source/link"
+rm "$tmp/source/BarWidget.qml"
+refuse
+cp BarWidget.qml "$tmp/source"
+echo change >> "$tmp/source/file"
+git -C "$dir" remote set-url origin https://example.invalid/other.git
+[[ $(./upd8.sh check) == "0 1 -1 -1" ]]
+refuse
 echo PASS

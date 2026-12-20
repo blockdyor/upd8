@@ -14,8 +14,9 @@
     "description": "Review updates before installing.",
     "allowMultiple": false,
     "defaultSection": "right",
-    "defaults": {"mode": "Manual"},
+    "defaults": {"mode": "Manual", "icon": "Classic"},
     "schema": [
+      {"key":"icon","type":"enum","label":"Bar icon","options":["Classic","Flat","Vertical","Fine"],"defaultValue":"Classic"},
       {"key":"mode","type":"enum","label":"Update checks","options":["Manual","Every 12 hours","Offline"],"defaultValue":"Manual"}
     ]
   }

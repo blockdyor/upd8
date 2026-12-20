@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell.Io
 import qs.Commons
@@ -13,11 +14,19 @@ BarWidget {
   property bool popupOpen: false
   property var counts: []
   property string checked: ""
+  readonly property string symbol: {
+    switch (settings?.icon) {
+      case "Flat": return "󰃨"
+      case "Vertical": return "󰓦"
+      case "Fine": return ""
+      default: return ""
+    }
+  }
   readonly property string mode: settings?.mode ?? "Manual"
   readonly property bool offline: mode === "Offline"
   readonly property int total: counts.reduce((sum, n) => sum + Math.max(n, 0), 0)
   readonly property bool partial: counts.includes(-1)
-  readonly property string script: decodeURIComponent(Qt.resolvedUrl("upd8").toString().slice(7))
+  readonly property string script: decodeURIComponent(Qt.resolvedUrl("upd8.sh").toString().slice(7))
 
   function close() { popupOpen = false }
   function refresh() {
@@ -26,7 +35,7 @@ BarWidget {
   function launch(action) {
     if (offline || !bar || scan.running) return
     close()
-    bar.run("omarchy-launch-floating-terminal-with-presentation " + action)
+    bar.run("omarchy-launch-floating-terminal-with-presentation " + action) // qmllint disable missing-property
   }
 
   Commons.Translations { id: tr; directory: Qt.resolvedUrl("i18n") }
@@ -53,7 +62,7 @@ BarWidget {
     id: trigger
     anchors.fill: parent
     bar: root.bar
-    text: "󰒃 " + (scan.running ? "…" : root.total || "upd8") + (root.partial ? " ?" : "")
+    text: root.symbol + (scan.running ? " …" : root.total ? " " + root.total : "") + (root.partial ? " ?" : "")
     tooltipText: "upd8 · blockdyor"
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.refresh()
@@ -74,30 +83,47 @@ BarWidget {
       spacing: Style.space(10)
       component LabelText: Text {
         textFormat: Text.PlainText
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.body
+        color: Commons.Color.popups.text // qmllint disable missing-property
+        font.family: Style.font.family // qmllint disable missing-property
+        font.pixelSize: Style.font.body // qmllint disable missing-property
         elide: Text.ElideRight
       }
-      LabelText {
+      Item {
         width: parent.width
-        text: "󰒃  upd8   /   blockdyor"
-        font.bold: true
-        font.pixelSize: Style.font.subtitle
+        implicitHeight: Math.max(title.implicitHeight, maker.height)
+        LabelText {
+          id: title
+          anchors.verticalCenter: parent.verticalCenter
+          text: root.symbol + "  upd8"
+          font.bold: true
+          font.pixelSize: Style.font.subtitle // qmllint disable missing-property
+        }
+        Button {
+          id: maker
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          text: "@blockdyor"
+          tooltipText: "https://github.com/blockdyor"
+          onClicked: {
+            root.close()
+            Qt.openUrlExternally("https://github.com/blockdyor")
+          }
+        }
       }
       Rectangle { width: parent.width; height: Style.space(2); color: "#f7931a" }
       Repeater {
         model: ["Arch Linux", "AUR", "Flatpak", tr.t("plugins")]
         delegate: Item {
+          id: provider
           required property string modelData
           required property int index
           width: panel.width
           implicitHeight: name.implicitHeight
-          LabelText { id: name; text: modelData }
+          LabelText { id: name; text: provider.modelData }
           LabelText {
             anchors.right: parent.right
             font.bold: true
-            text: root.counts.length ? (root.counts[index] < 0 ? "?" : String(root.counts[index])) : "—"
+            text: root.counts.length ? (root.counts[provider.index] < 0 ? "?" : String(root.counts[provider.index])) : "—"
           }
         }
       }
@@ -135,7 +161,7 @@ BarWidget {
         bordered: true
         enabled: !root.offline && !scan.running
         text: tr.t("review")
-        onClicked: root.launch("bash '\"$HOME/.config/omarchy/plugins/io.github.blockdyor.upd8/upd8\"' review")
+        onClicked: root.launch("bash '\"$HOME/.config/omarchy/plugins/io.github.blockdyor.upd8/upd8.sh\"' review")
       }
     }
   }

@@ -14,13 +14,13 @@ omarchy plugin add https://github.com/blockdyor/upd8.git --enable
 
 ## Usage
 
-Left-click the shield to open the panel. Right-click to check for updates. A dash means unchecked, a question mark means unavailable. The number totals known results only. The time records the last check attempt. Refresh after installing.
+Left-click the arrows to open the panel. Right-click to check for updates. A dash means unchecked, a question mark means unavailable. The number totals known results only. The time records the last check attempt. Refresh after installing.
 
 - **System + AUR** opens `omarchy update` in a terminal. Omarchy controls the system upgrade.
 - **Flatpak** opens `flatpak update` with its normal prompts.
 - **Inspect plugins** compares installed commits with their tracked branches. Read the terminal output and press Enter to skip. Type the displayed 12-character prefix to approve an individual fast-forward. Treat all diff content as untrusted. Binary changes need separate review.
 
-Set the check schedule in the widget settings. Manual is the default. Every 12 hours checks when loaded and periodically afterwards. Offline prevents new checks and actions and retains the current session's counts. Switching modes does not stop work already started.
+Choose Classic, Flat, Vertical or Fine arrows and set the check schedule in the widget settings. Manual is the default. Every 12 hours checks when loaded and periodically afterwards. Offline prevents new checks and actions and retains the current session's counts. Switching modes does not stop work already started.
 
 ## Privacy and security
 
@@ -41,6 +41,8 @@ omarchy plugin remove io.github.blockdyor.upd8
 ## Development
 
 From this repository on Omarchy, run `omarchy plugin validate "$PWD"` and `bash tests/check.sh`. Tests use temporary repositories and mock package providers.
+
+GitHub Actions runs ShellCheck, qmllint, Gitleaks, the Omarchy manifest validator and isolated Git tests. [SonarQube Cloud](https://sonarcloud.io/dashboard?id=blockdyor_upd8) analyzes supported files separately.
 
 ## License
 

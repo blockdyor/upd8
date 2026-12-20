@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 set -uo pipefail
-export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_NO_REPLACE_OBJECTS=1
 plugins="$HOME/.config/omarchy/plugins"
 shopt -s nullglob
 umask 077
@@ -17,7 +17,7 @@ count() {
 }
 
 gitp() {
-  git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false     -c protocol.version=2 -C "$dir" "$@"
+  git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.version=2 -C "$dir" "$@"
 }
 
 # Read only the tracked ref. Do not fetch code during scheduled checks.
@@ -84,7 +84,7 @@ inspect() (
   gitp checkout-index -a --prefix="$tmp/stage/"
   unset GIT_INDEX_FILE
   jq -e --arg id "$id" '.id == $id' "$tmp/stage/manifest.json" >/dev/null
-  omarchy plugin validate "$tmp/stage" 2>&1 | cat -v | sed 's/^/  | /'
+  omarchy-plugin-validate "$tmp/stage" 2>&1 | cat -v | sed 's/^/  | /'
   printf '\nUnsandboxed code. No signature verification. Type %s to apply or Enter to skip: ' "${target:0:12}"
   read -r answer
   [[ $answer == "${target:0:12}" ]] || exit 0
@@ -104,6 +104,8 @@ case ${1:-} in
     for dir in "$plugins"/*; do
       [[ -e $dir/.git ]] || continue
       inspect
+      # Keep inspect outside a conditional so Bash honors errexit during validation.
+      # shellcheck disable=SC2181
       if (( $? != 0 )); then echo 'Skipped.'; fi
     done
     ;;

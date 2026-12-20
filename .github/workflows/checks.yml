@@ -1,0 +1,42 @@
+name: Plugin checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: archlinux:base@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
+    steps:
+      - name: Install distribution packages
+        run: pacman -Syu --noconfirm --needed git jq shellcheck gitleaks qt6-declarative quickshell
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: plugin
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: omacom/omarchy
+          ref: a0b18be7c722188643b9c94ca4a76bc546a87855
+          path: runtime
+          sparse-checkout: |
+            bin
+            shell
+          persist-credentials: false
+      - name: Scan history and working tree
+        working-directory: plugin
+        run: |
+          git config --global --add safe.directory "$PWD"
+          gitleaks git --redact
+          gitleaks dir --redact
+      - name: Lint, validate and test
+        working-directory: plugin
+        run: |
+          export PATH="$PWD/../runtime/bin:$PATH"
+          shellcheck upd8.sh tests/*.sh
+          ln -s "$PWD/../runtime/shell" ../qs
+          /usr/lib/qt6/bin/qmllint -W 0 -I .. BarWidget.qml
+          omarchy-plugin-validate "$PWD"
+          bash tests/check.sh
