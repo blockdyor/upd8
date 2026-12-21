@@ -15,7 +15,7 @@ widget=$(jq -er .entryPoints.barWidget manifest.json)
 [[ $widget == "BarWidget_$(jq -r '.version | gsub("[.]";"_")' manifest.json).qml" ]]
 cp -R "$widget" i18n "$tmp/widget"
 # Expose the private views in this copy only.
-sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger\n  readonly property var testStars: stars' "$tmp/widget/$widget"
+sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger\n  readonly property var testStars: stars\n  readonly property var testSky: sky\n  readonly property var testAction: primary\n  readonly property var testClock: clock' "$tmp/widget/$widget"
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CACHE_HOME="$tmp/home/.cache" XDG_CONFIG_HOME="$tmp/home/.config"
 export PATH="$tmp/bin:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME="" QT_STYLE_OVERRIDE=""
 cat > "$tmp/widget/upd8.sh" <<'STUB'
@@ -63,7 +63,8 @@ ShellRoot {
     repeat: true
     onTriggered: {
       const w = app.w
-      if (w && w.checking && w.testTotal.text === "Checking…") app.sawChecking = true
+      if (w && w.checking && w.testTotal.text === "Checking…" && !w.testAction.enabled
+          && w.testAction.text === "Checking…" && w.testSky.parent === w.testBanner) app.sawChecking = true
       if (w && (!w.loaded || w.busy)) return
       switch (app.step++) {
         case 0:
@@ -97,14 +98,15 @@ ShellRoot {
           app.check(w.testTwinkle.running === !Style.reduceMotion, "twinkle respects motion setting")
           app.originalWidth = w.implicitWidth
           app.originalHeight = w.testCard.contentHeight
-          w.verifying = true
+          app.check(w.testAction.text === "[ Review ]" && w.testSky.parent === w.testAction
+            && w.testAction.width === w.testBanner.width && w.testSky.width === w.testAction.width, "full-width review carries stars")
           break
         case 3:
           w.showSource(w.sources.findIndex(s => s.action === "w"))
           break
         case 4:
-          app.check(!w.verifying && w.testList.itemAtIndex(5001).row.name.includes("System Firmware"), "jump from commands to last source")
-          w.refresh()
+          app.check(w.testList.itemAtIndex(5001).row.name.includes("System Firmware"), "jump to last source")
+          w.testAction.rightClicked()
           break
         case 5:
           app.check(app.sawChecking, "refresh hides stale count")
@@ -117,6 +119,8 @@ ShellRoot {
           break
         case 7:
           app.check(w.total === 0 && !w.plan && !w.partial, "empty")
+          app.check(w.testAction.enabled && w.testAction.text === "[ Check ]"
+            && w.testSky.parent === w.testBanner && w.testSky.width === w.testBanner.width, "idle stars return to header")
           app.check(w.testTotal.text === "0 pending", "empty queue")
           app.check(w.implicitWidth === app.originalWidth && w.testCard.contentHeight < app.originalHeight, "geometry")
           break
@@ -125,13 +129,23 @@ ShellRoot {
           Style.reduceMotion = true
           app.check(!w.testTwinkle.running, "reduced motion stops twinkle")
           Style.reduceMotion = false
+          for (const n of [1, 4, 5, 9, 10]) {
+            w.packages = [Array(n).fill("example 1 → 2"), [], []]
+            app.check(w.testSky.parent === w.testAction && Qt.colorEqual(w.testStars.itemAt(0).color,
+              w.testTrigger.activeColor), "review stars follow icon for " + n)
+          }
+          w.packages = [[], [], []]
+          w.settings = {mode:"Offline"}
+          app.check(!w.testAction.enabled && w.testAction.text === "[ Offline ]", "offline disables the action")
+          w.settings = {mode:"Manual"}
           w.extra = {npm:[["npm","10.0.0","10.1.0"]]}
           app.check(w.plan === "n" && w.total === 1 && w.testTotal.text === "1 update"
             && w.rowAt(0).version === "10.0.0 → 10.1.0", "global npm alone counts with all core sources at zero")
           w.extra = {npm:[]}
           app.check(w.total === 0 && !w.plan && w.testTotal.text === "0 pending", "npm completed")
           w.extra = {firmware:"missing"}
-          app.check(w.plan === "i" && w.total === 0 && w.testTotal.text === "0 pending", "setup without a fake update")
+          app.check(w.plan === "i" && w.total === 0 && w.testAction.text === "[ Check ]"
+            && w.sourceStatus(w.sources.find(s => s.action === "w")) === "Set up fwupd", "setup leaves Check available")
           w.extra = {firmware:"missing", npm:[["npm","1","2"]]}
           app.check(w.plan === "ni" && w.total === 1, "optional setup alongside updates")
           w.extra = {firmware:"unsupported"}
@@ -158,7 +172,9 @@ ShellRoot {
           w.counts = [1,0,0,-1]
           break
         case 9:
-          app.check(w.testBanner.width <= w.testBanner.parent.width, "large text fits narrow popup")
+          app.check(w.testClock.running, "scheduled checks still active")
+          app.check(w.testBanner.width <= w.testBanner.parent.width && w.testAction.width === w.testBanner.width,
+            "large text fits narrow popup")
           const longVersion = w.testList.itemAtIndex(0).children[1]
           app.check(!longVersion.truncated && longVersion.lineCount > 1, "long version wraps")
           w.popupOpen = false

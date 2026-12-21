@@ -4,7 +4,7 @@ upd8 runs with your desktop user's permissions. Anyone controlling an installed 
 
 ## Before checking
 
-Use the info icon beside the check mode to inspect the check commands and open the installed source. Review the widget named in `manifest.json`, `upd8.sh` and `providers.sh`. Opening this view requires no network check. New installs default to manual checks. Existing 12-hour schedules remain active, so switch to **Offline** before upgrading if you want to review the new sources first. **Core only** limits subsequent checks to Arch, AUR, Flatpak and plugins.
+Hover over a source to inspect its check command without starting a network check. In `~/.config/omarchy/plugins/io.github.blockdyor.upd8/`, review the widget named in `manifest.json`, `upd8.sh` and `providers.sh`. New installs default to manual checks. Existing 12-hour schedules remain active, so switch to **Offline** before upgrading if you want to review the new sources first. **Core only** limits subsequent checks to Arch, AUR, Flatpak and plugins.
 
 Checks run the locally installed clients with your user permissions. Those clients, their plugins, configured remotes, runtime shims and local credentials are part of the trust boundary. A registry can learn which packages you use. Queries can disclose your IP and timing. Offline mode blocks new scans and update launches. It still permits local inventory reconciliation. It cannot isolate a compromised client or cancel a running process.
 

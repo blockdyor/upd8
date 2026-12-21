@@ -12,9 +12,7 @@ for file in "${OMARCHY_PATH:-/usr/share/omarchy}"/shell/*; do
 done
 widget=$(jq -er .entryPoints.barWidget manifest.json)
 cp -R "$widget" i18n upd8.sh providers.sh "$tmp/widget"
-sed -i '/^  id: root$/a\  readonly property var header: totalLabel\n  readonly property var reviewButton: reviewAction\n  readonly property var view: details\n  readonly property var icon: trigger
-/ enabled: !root.offline && !root.busy && root.plan.length/i\          id: reviewAction
-' "$tmp/widget/$widget"
+sed -i '/^  id: root$/a\  readonly property var header: totalLabel\n  readonly property var action: primary\n  readonly property var view: details\n  readonly property var icon: trigger' "$tmp/widget/$widget"
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CACHE_HOME="$tmp/home/.cache" XDG_CONFIG_HOME="$tmp/home/.config"
 export PATH="$tmp/bin:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME="" QT_STYLE_OVERRIDE=""
 cat > "$tmp/bin/mock" <<'MOCK'
@@ -74,24 +72,25 @@ ShellRoot {
           break
         case 1:
           w.popupOpen = true
-          w.refresh()
+          if (w.action.text !== "[ Check ]" || !w.action.enabled) console.error("FAILED initial action")
+          w.action.clicked()
           break
         case 2:
         case 4:
-          console.log("TOOL_ROWS", w.header.text, w.plan, w.view.count, w.icon.active, w.reviewButton.enabled)
+          console.log("TOOL_ROWS", w.header.text, w.plan, w.view.count, w.icon.active, w.action.enabled)
           if (w.counts.join() !== "0,0,0,0" || w.header.text !== "2 updates" || w.plan !== "un"
-              || !w.icon.active || !w.reviewButton.enabled || w.view.count !== 2
+              || !w.icon.active || !w.action.enabled || w.action.text !== "[ Review ]" || w.view.count !== 2
               || w.sources.slice(0, 2).map(s => s.action).join("") !== "un"
               || !w.sources.slice(0, 2).every(s => w.sourceStatus(s) === "1 update"))
             console.error("FAILED tool rows")
           if (app.step === 3) w.popupOpen = false
-          else w.reviewButton.clicked()
+          else w.action.clicked()
           break
         case 3:
           w.popupOpen = true
           break
         case 5:
-          if (w.total !== 0 || w.plan || w.reviewButton.enabled) console.error("FAILED reconcile")
+          if (w.total !== 0 || w.plan || !w.action.enabled || w.action.text !== "[ Check ]") console.error("FAILED reconcile")
           console.log("TOOLS_PASS")
           Qt.quit()
       }
