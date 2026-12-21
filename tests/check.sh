@@ -374,7 +374,10 @@ export FW_UPDATES='{"Devices":[{"Name":"System Firmware","Serial":"secret","Guid
 jq -e '.fresh and .extra == {firmware:[["System Firmware","1","2"]],mise:[["node","20.1","20.3"]],uv:[["demo","1.2","1.4"]],npm:[["demo","3","4"]],brew:[["foo","1","2"]],snap:[["demo","","3 (rev 100)"]]}' "$tmp/updated"
 if grep -Eq 'secret|hidden|fresh' "$cache"; then exit 1; fi
 FW_UPDATES='{"Devices":[]}' ./upd8.sh refresh | jq -e '.extra.firmware == "unsupported"'
-printf '%s\n' '#!/bin/sh' 'if [ "$1" = root ]; then echo "$HOME"; else echo invalid; fi' > "$tmp/bin/npm"
+cat > "$tmp/bin/npm" <<'NPM'
+#!/bin/sh
+if [ "$1" = root ]; then echo "$HOME"; else echo invalid; fi
+NPM
 FW_RC=1 ./upd8.sh refresh | jq -e '.extra.firmware == null and .extra.npm == null and (.extra.uv | length)==1'
 # Local reconciliation must only drop exact targets. The firmware and npm
 # probes fail, while uv and Snap match and mise is still on its old version.

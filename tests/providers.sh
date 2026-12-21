@@ -65,9 +65,11 @@ echo '{} {"node":[{"installed":true,"active":true,"version":"22"}]}' > "$tmp/mis
 [[ -z $(local_providers "$tmp/cache") ]]
 
 # A system prefix must never be scanned or updated, even from a stale plan.
+mkdir "$tmp/system-modules"
+if (( EUID == 0 )); then chown 65534 "$tmp/system-modules"; else chmod 555 "$tmp/system-modules"; fi
 cat > "$tmp/npm" <<'STUB'
 #!/bin/bash
-if [[ $1 == root ]]; then echo /usr/lib; else touch "$HOME/unwanted"; fi
+if [[ $1 == root ]]; then echo "$HOME/system-modules"; else touch "$HOME/unwanted"; fi
 STUB
 [[ -z $(check_providers npm) ]]
 provider_commands nb run false '' > "$tmp/plan"
