@@ -15,7 +15,8 @@ widget=$(jq -er .entryPoints.barWidget manifest.json)
 [[ $widget == "BarWidget_$(jq -r '.version | gsub("[.]";"_")' manifest.json).qml" ]]
 cp -R "$widget" i18n "$tmp/widget"
 # Expose the private views in this copy only.
-sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger\n  readonly property var testStars: stars\n  readonly property var testSky: sky\n  readonly property var testAction: primary\n  readonly property var testClock: clock' "$tmp/widget/$widget"
+sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger\n  readonly property var testStars: stars\n  readonly property var testSky: sky\n  readonly property var testAction: primary\n  readonly property var testClock: clock\n  readonly property var testActionHint: actionHint\n  readonly property var testGithubHint: githubHint\n  readonly property var testSources: sourceRows' "$tmp/widget/$widget"
+sed -i '/^              id: sourceRow$/a\              readonly property var testHint: sourceHint' "$tmp/widget/$widget"
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CACHE_HOME="$tmp/home/.cache" XDG_CONFIG_HOME="$tmp/home/.config"
 export PATH="$tmp/bin:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME="" QT_STYLE_OVERRIDE=""
 cat > "$tmp/widget/upd8.sh" <<'STUB'
@@ -51,6 +52,19 @@ ShellRoot {
       console.error("FAILED", message)
       Qt.quit()
     }
+  }
+  function checkHint(hint) {
+    const label = hint.contentItem
+    const point = label.mapToItem(w.testBanner, 0, 0)
+    check(hint.visible && hint.opened && label.text.length > 0 && label.textFormat === Text.PlainText, "plain tooltip")
+    check(!label.truncated && label.contentWidth <= label.width + 1 && label.contentHeight <= label.height + 1,
+      "tooltip text fits " + hint.text)
+    check(point.x >= hint.leftPadding - 1 && point.x + label.width + hint.rightPadding <= w.testBanner.width + 1,
+      "tooltip inside panel " + hint.text)
+  }
+  function showHint(hint) {
+    hint.delay = 0
+    hint.requested = true
   }
   FloatingWindow {
     implicitWidth: 640
@@ -96,6 +110,11 @@ ShellRoot {
           app.check(w.summary.indexOf("<") === -1, "tooltip")
           app.check(w.testBanner.children.length === 2, "header contains only title and status")
           app.check(w.testTwinkle.running === !Style.reduceMotion, "twinkle respects motion setting")
+          const mise = w.sources.find(s => s.action === "m")
+          app.check(mise.check === "Checks global mise tools\n$ mise outdated --global" && w.sourceStatus(mise) === "Up to date",
+            "mise command and status are distinct")
+          app.check(w.sources.every(s => s.check.includes("\n$ ") && !s.check.split("\n")[0].endsWith("Hint")),
+            "each check has a description")
           app.originalWidth = w.implicitWidth
           app.originalHeight = w.testCard.contentHeight
           app.check(w.testAction.text === "[ Review ]" && w.testSky.visible && w.testSky.parent === w.testAction
@@ -167,7 +186,7 @@ ShellRoot {
           w.testCard.contentWidth = 270
           w.lastCheck = Date.now()
           w.settings = {mode:"Every 12 hours"}
-          w.extra = {firmware:"unsupported"}
+          w.extra = {firmware:"unsupported",mise:[]}
           w.inventory = []
           w.packages = [["example " + "1".repeat(90) + " → 2"], [], []]
           w.counts = [1,0,0,-1]
@@ -178,6 +197,34 @@ ShellRoot {
             "large text fits narrow popup")
           const longVersion = w.testList.itemAtIndex(0).children[1]
           app.check(!longVersion.truncated && longVersion.lineCount > 1, "long version wraps")
+          app.showHint(w.testActionHint)
+          break
+        case 10:
+          app.checkHint(w.testActionHint)
+          const hintTop = w.testActionHint.contentItem.mapToItem(w.testAction, 0, 0).y - w.testActionHint.topPadding
+          app.check(hintTop >= w.testAction.height - 1, "review hint leaves update details visible")
+          w.testActionHint.requested = false
+          app.showHint(w.testGithubHint)
+          break
+        case 11:
+          app.checkHint(w.testGithubHint)
+          app.check(w.testGithubHint.contentItem.lineCount > 1, "long URL wraps")
+          w.testGithubHint.requested = false
+          app.showHint(w.testSources.itemAt(w.sources.findIndex(s => s.action === "w")).testHint)
+          break
+        case 12:
+          const firmwareHint = w.testSources.itemAt(w.sources.findIndex(s => s.action === "w")).testHint
+          app.checkHint(firmwareHint)
+          firmwareHint.requested = false
+          w.packages = [[], [], []]
+          w.counts = [0,0,0,0]
+          w.taskFailure = "sessionFailed"
+          app.showHint(w.testActionHint)
+          break
+        case 13:
+          app.checkHint(w.testActionHint)
+          app.check(w.testActionHint.text === "Check all detected sources", "check hint follows action")
+          w.packages = [["sample 1 → 2"], [], []]
           w.popupOpen = false
           app.check(!w.testTwinkle.running, "closing stops twinkle")
           console.log("WIDGET_PASS")
