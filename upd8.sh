@@ -71,7 +71,7 @@ scan_updates() (
   scan_lock || exit 1
   if [[ $1 == scheduled ]] && valid_snapshot &&
       jq -e '(.time | type) == "number" and .time <= now and .time > now-43200 and (.counts|length) == 4' "$snapshot" >/dev/null; then
-    cat "$snapshot"
+    show_snapshot "${2:-all}"
     exit
   fi
   work=$(mktemp -d "$cache/scan.XXXXXXXX") || exit 1
@@ -106,6 +106,7 @@ detected_providers() {
   local key
   for key in firmware mise uv npm brew snap; do
     [[ $key == firmware ]] || command -v "$key" >/dev/null || continue
+    if [[ $key == npm ]]; then npm_writable || [[ $? != 2 ]] || continue; fi
     echo "$key"
   done | jq -Rcs 'split("\n") | map(select(length>0)) | map({key:.,value:"unchecked"}) | from_entries'
 }
@@ -114,7 +115,7 @@ show_snapshot() {
   if [[ $1 == core ]]; then cat "$snapshot"; return; fi
   local detected
   detected=$(detected_providers) || return 1
-  jq -c --argjson detected "$detected" '.extra = ($detected + (.extra // {}))' "$snapshot"
+  jq -c --argjson detected "$detected" '.extra = ($detected + (.extra // {})) | if $detected.npm then . else del(.extra.npm) end' "$snapshot"
 }
 
 # Reconcile the previous network result with local state only. Never advance
@@ -522,6 +523,11 @@ session() (
   if [[ $plan == *i ]] && command -v fwupdmgr >/dev/null; then
     echo 'fwupd is already installed. Use Check to refresh device support.'
     plan=${plan%i}
+    [[ -n $plan ]] || exit 0
+  fi
+  if [[ $plan == *n* ]] && ! npm_writable; then
+    echo '[upd8] Skipping npm. Cannot confirm a writable global directory owned by you.'
+    plan=${plan/n/}
     [[ -n $plan ]] || exit 0
   fi
   # A restarted shell or package manager must not inherit the session lock.

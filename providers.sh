@@ -52,6 +52,15 @@ firmware() {
   fi
 }
 
+# npm updates rename entries directly under the global module directory.
+# Return 2 for a known unmanaged location, 1 for an inconclusive probe.
+npm_writable() {
+  local root
+  root=$(probe npm root --global --offline --ignore-scripts --no-update-notifier 2>/dev/null) || return 1
+  [[ $root == /* && $root != *$'\n'* ]] || return 1
+  [[ -d $root && -O $root && -w $root && -x $root ]] || return 2
+}
+
 # One array per provider, containing [name, installed, available] tuples.
 # An absent key means the tool is not installed. null means a failed check.
 outdated() {
@@ -94,6 +103,12 @@ check_providers() (
   if (( $# == 0 )); then set -- firmware mise uv npm brew snap; fi
   for key in "$@"; do
     [[ $key == firmware ]] || command -v "$key" >/dev/null || continue
+    if [[ $key == npm ]]; then
+      npm_writable || {
+        [[ $? == 2 ]] || echo '{"npm":null}'
+        continue
+      }
+    fi
     if ! result=$(outdated "$key" 2>/dev/null | jq -enc --arg key "$key" '
         def clean: type == "string" and length <= 120 and (test("[[:cntrl:]\u0080-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]")|not);
         input | if any(inputs;true) then error("multiple provider replies") end |
@@ -139,7 +154,14 @@ provider_commands() {
   # The Omarchy system update already runs mise.
   if [[ $plan == *m* && $plan != *s* ]]; then step "$mode" mise upgrade --global --yes; fi
   if [[ $plan == *u* ]]; then step "$mode" uv tool upgrade --all; fi
-  if [[ $plan == *n* ]]; then step "$mode" npm update --global; fi
+  if [[ $plan == *n* ]]; then
+    # The system step may have changed npm since review.
+    if [[ $mode == run ]] && ! npm_writable; then
+      echo '[upd8] Skipping npm. Cannot confirm a writable global directory owned by you.'
+    else
+      step "$mode" npm update --global
+    fi
+  fi
   if [[ $plan == *b* ]]; then step "$mode" brew upgrade; fi
   if [[ $plan == *a* ]]; then step "$mode" snap refresh; fi
   if [[ $plan == *w* ]]; then

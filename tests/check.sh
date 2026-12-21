@@ -49,6 +49,7 @@ case "${0##*/} $1" in
   "fwupdmgr get-devices") echo '{"Devices":[{"Flags":["supported"]}]}' ;;
   "fwupdmgr get-updates") echo '{"Devices":[]}' ;;
   "mise outdated") echo '{}' ;;
+  "npm root") echo "$HOME" ;;
   "npm outdated") echo '{}' ;;
   "brew outdated") echo '{"formulae":[],"casks":[]}' ;;
   "uv tool"|"snap refresh") [[ $2 == list || $2 == --list ]] || echo "${0##*/} $*" >> "$HOME/actions" ;;
@@ -364,6 +365,7 @@ echo '{"formulae":[{"name":"foo","installed_versions":["1"],"current_version":"2
 BREW
 cat > "$tmp/bin/npm" <<'NPM'
 #!/bin/bash
+if [[ $1 == root ]]; then echo "$HOME"; exit 0; fi
 echo '{"demo":{"current":"3","wanted":"4"},"held":{"current":"2","wanted":"2","latest":"3"}}'
 exit 1
 NPM
@@ -372,7 +374,10 @@ export FW_UPDATES='{"Devices":[{"Name":"System Firmware","Serial":"secret","Guid
 jq -e '.fresh and .extra == {firmware:[["System Firmware","1","2"]],mise:[["node","20.1","20.3"]],uv:[["demo","1.2","1.4"]],npm:[["demo","3","4"]],brew:[["foo","1","2"]],snap:[["demo","","3 (rev 100)"]]}' "$tmp/updated"
 if grep -Eq 'secret|hidden|fresh' "$cache"; then exit 1; fi
 FW_UPDATES='{"Devices":[]}' ./upd8.sh refresh | jq -e '.extra.firmware == "unsupported"'
-printf '%s\n' '#!/bin/sh' 'echo invalid' > "$tmp/bin/npm"
+cat > "$tmp/bin/npm" <<'NPM'
+#!/bin/sh
+if [ "$1" = root ]; then echo "$HOME"; else echo invalid; fi
+NPM
 FW_RC=1 ./upd8.sh refresh | jq -e '.extra.firmware == null and .extra.npm == null and (.extra.uv | length)==1'
 # Local reconciliation must only drop exact targets. The firmware and npm
 # probes fail, while uv and Snap match and mise is still on its old version.

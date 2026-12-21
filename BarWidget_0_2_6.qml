@@ -14,7 +14,7 @@ BarWidget {
   moduleName: "io.github.blockdyor.upd8"
   // Keep the version in the loaded component. Reading manifest.json would
   // report the new files even when the shell is still running older QML.
-  readonly property string widgetVersion: "0.2.5"
+  readonly property string widgetVersion: "0.2.6"
   Commons.ShellIpc {
     target: root.moduleName
     function version(): string { return root.widgetVersion }
