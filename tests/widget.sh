@@ -64,7 +64,7 @@ ShellRoot {
     onTriggered: {
       const w = app.w
       if (w && w.checking && w.testTotal.text === "Checking…" && !w.testAction.enabled
-          && w.testAction.text === "Checking…" && w.testSky.parent === w.testBanner) app.sawChecking = true
+          && w.testAction.text === "Checking…" && !w.testSky.visible && !w.testTwinkle.running) app.sawChecking = true
       if (w && (!w.loaded || w.busy)) return
       switch (app.step++) {
         case 0:
@@ -78,7 +78,7 @@ ShellRoot {
             "reject direction controls and incomplete tool records")
           app.check(!w.validPlugin(["item","unknown","222222222222"]) && !w.validText("line\nbreak", 240),
             "reject malformed plugin and package records")
-          app.check(!w.testTwinkle.running, "closed header is idle")
+          app.check(!w.testTwinkle.running, "closed popup is idle")
           w.popupOpen = true
           break
         case 2:
@@ -91,14 +91,14 @@ ShellRoot {
           for (let i = 0; i < w.testStars.count; ++i) {
             const star = w.testStars.itemAt(i)
             app.check(star.width === Math.max(1, Style.space(1)) && star.height === star.width
-              && star.opacity <= 0.58 && Qt.colorEqual(star.color, w.testBanner.ink), "subtle star")
+              && star.opacity <= 0.58 && Qt.colorEqual(star.color, w.testTrigger.activeColor), "subtle star")
           }
           app.check(w.summary.indexOf("<") === -1, "tooltip")
-          app.check(Qt.colorEqual(w.testBanner.ink, w.testTrigger.activeColor), "header tracks active icon")
+          app.check(w.testBanner.children.length === 2, "header contains only title and status")
           app.check(w.testTwinkle.running === !Style.reduceMotion, "twinkle respects motion setting")
           app.originalWidth = w.implicitWidth
           app.originalHeight = w.testCard.contentHeight
-          app.check(w.testAction.text === "[ Review ]" && w.testSky.parent === w.testAction
+          app.check(w.testAction.text === "[ Review ]" && w.testSky.visible && w.testSky.parent === w.testAction
             && w.testAction.width === w.testBanner.width && w.testSky.width === w.testAction.width, "full-width review carries stars")
           break
         case 3:
@@ -120,23 +120,24 @@ ShellRoot {
         case 7:
           app.check(w.total === 0 && !w.plan && !w.partial, "empty")
           app.check(w.testAction.enabled && w.testAction.text === "[ Check ]"
-            && w.testSky.parent === w.testBanner && w.testSky.width === w.testBanner.width, "idle stars return to header")
+            && !w.testSky.visible && !w.testTwinkle.running, "Check hides and stops stars")
           app.check(w.testTotal.text === "0 pending", "empty queue")
           app.check(w.implicitWidth === app.originalWidth && w.testCard.contentHeight < app.originalHeight, "geometry")
           break
         case 8:
-          app.check(Qt.colorEqual(w.testBanner.ink, w.testTrigger.foreground), "idle icon color")
+          w.packages = [["example 1 → 2"], [], []]
           Style.reduceMotion = true
-          app.check(!w.testTwinkle.running, "reduced motion stops twinkle")
+          app.check(w.testSky.visible && !w.testTwinkle.running, "reduced motion keeps Review stars static")
           Style.reduceMotion = false
           for (const n of [1, 4, 5, 9, 10]) {
             w.packages = [Array(n).fill("example 1 → 2"), [], []]
             app.check(w.testSky.parent === w.testAction && Qt.colorEqual(w.testStars.itemAt(0).color,
               w.testTrigger.activeColor), "review stars follow icon for " + n)
           }
-          w.packages = [[], [], []]
           w.settings = {mode:"Offline"}
           app.check(!w.testAction.enabled && w.testAction.text === "[ Offline ]", "offline disables the action")
+          app.check(!w.testSky.visible && !w.testTwinkle.running, "Offline hides stars even with pending updates")
+          w.packages = [[], [], []]
           w.settings = {mode:"Manual"}
           w.extra = {npm:[["npm","10.0.0","10.1.0"]]}
           app.check(w.plan === "n" && w.total === 1 && w.testTotal.text === "1 update"

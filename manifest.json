@@ -3,11 +3,11 @@
   "id": "io.github.blockdyor.upd8",
   "name": "upd8",
   "author": "blockdyor",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "license": "GPL-3.0-only",
   "description": "Review system, app, tool, firmware and plugin updates before approving changes.",
   "kinds": ["bar-widget"],
-  "entryPoints": {"barWidget": "BarWidget_0_2_7.qml"},
+  "entryPoints": {"barWidget": "BarWidget_0_2_8.qml"},
   "barWidget": {
     "displayName": "upd8",
     "category": "System",

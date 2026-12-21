@@ -3,7 +3,7 @@
 Review system, app, development tool, firmware and plugin updates from one Omarchy bar icon. By [blockdyor](https://github.com/blockdyor).
 
 <p align="center">
-  <img src="check.png" width="330" alt="Check available with no pending updates and stars in the header">
+  <img src="check.png" width="330" alt="Check available with no pending updates">
   <img src="preview.png" width="330" alt="Four pending updates with stars on the Review button">
 </p>
 
@@ -25,12 +25,12 @@ The popup footer shows the running widget version. Each release uses a distinct 
 
 1. Left-click the arrows. Hover over a source to inspect its check command. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
 2. Select **Check** to query the configured providers. The button changes to **Review** when there are pending updates. Right-click the tray icon or the button to check again at any time while idle and online. A fresh check with pending updates sends one transient Omarchy notification showing the total. Cached reads and empty results stay silent.
-3. The prompt at the top shows the total across all checked sources. Sources with pending updates appear first. Rows show `↑` for pending updates and `!` for failed checks. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
+3. The header shows the total across all checked sources. Sources with pending updates appear first. Rows show `↑` for pending updates and `!` for failed checks. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
 4. Choose **Review** to see the plugin revisions and commands in a terminal. Press **Enter once** to run the plan, or type `n` and press Enter to cancel. Use `d` to read plugin diffs first.
 
 upd8 applies reviewed plugins first, then runs the listed commands in order. It stops on the first failure. Package managers can resolve additional dependencies and updates. You may still need a password or a device interaction. Plan reboots for after the session finishes.
 
-The popup uses Omarchy’s theme and font. The stars move from the header to the [Review button](stars.gif) when updates are available. They follow the tray icon color. They fade in place only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
+The popup uses Omarchy’s theme and font. Stars appear only inside the [Review button](stars.gif) when updates are available. They follow the tray icon color. They fade in place only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
 
 ## Coverage
 

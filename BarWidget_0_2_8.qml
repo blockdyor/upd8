@@ -14,7 +14,7 @@ BarWidget {
   moduleName: "io.github.blockdyor.upd8"
   // Keep the version in the loaded component. Reading manifest.json would
   // report the new files even when the shell is still running older QML.
-  readonly property string widgetVersion: "0.2.7"
+  readonly property string widgetVersion: "0.2.8"
   Commons.ShellIpc {
     target: root.moduleName
     function version(): string { return root.widgetVersion }
@@ -370,66 +370,13 @@ BarWidget {
         font.pixelSize: Style.font.body // qmllint disable missing-property
         elide: Text.ElideRight
       }
-      Rectangle {
+      Item {
         id: banner
         Layout.fillWidth: true
-        implicitHeight: Math.max(Style.space(34), Math.max(title.implicitHeight, totalLabel.implicitHeight) + Style.space(12))
-        readonly property color ink: trigger.active && trigger.useActiveColor ? trigger.activeColor : trigger.foreground
-        radius: Style.cornerRadius
-        clip: true
-        color: Util.alpha(Commons.Color.popups.text, 0.12)
-
-        // A single star field moves with the action. Leave the label area clear.
-        Item {
-          id: sky
-          parent: primary.reviewing ? primary : banner
-          anchors.fill: parent
-          clip: true
-          Timer {
-            id: twinkle
-            property int frame: 0
-            interval: Style.duration(150)
-            repeat: true
-            running: root.popupOpen && !Style.reduceMotion
-            onTriggered: frame = (frame + 1) % 40
-          }
-          TextMetrics {
-            id: actionMetrics
-            font.family: primary.fontFamily
-            font.pixelSize: primary.fontSize
-            text: primary.text
-          }
-          Repeater {
-            id: stars
-            model: 18
-            delegate: Rectangle {
-              required property int index
-              readonly property real phase: (index * 13 + twinkle.frame * (1 + index % 2)) * Math.PI / 20
-              readonly property bool nearText: primary.reviewing
-                ? Math.abs(x - sky.width / 2) < actionMetrics.advanceWidth / 2 + Style.space(6)
-                : x < title.x + title.width + Style.space(6) || x > totalLabel.x - Style.space(6)
-              width: Math.max(1, Style.space(1))
-              height: width
-              x: Math.round(sky.width * ((index * 37 + 11) % 101) / 101)
-              y: Math.round((sky.height - height) * (nearText ? (index % 2 ? 0.88 : 0.12)
-                : 0.08 + ((index * index * 3 + 7 * index) % 31) / 36))
-              color: banner.ink
-              opacity: (nearText ? 0.6 : 1) * (0.36 + 0.21 * Math.cos(phase))
-            }
-          }
-        }
-        LabelText {
-          id: prompt
-          anchors.left: parent.left
-          anchors.leftMargin: Style.space(9)
-          anchors.verticalCenter: parent.verticalCenter
-          color: Commons.Color.accent
-          text: "❯"
-        }
+        implicitHeight: Math.max(title.implicitHeight, totalLabel.implicitHeight)
         LabelText {
           id: title
-          anchors.left: prompt.right
-          anchors.leftMargin: Style.space(6)
+          anchors.left: parent.left
           anchors.verticalCenter: parent.verticalCenter
           text: "upd8"
           font.bold: true
@@ -437,9 +384,8 @@ BarWidget {
         LabelText {
           id: totalLabel
           anchors.right: parent.right
-          anchors.rightMargin: Style.space(10)
           anchors.verticalCenter: parent.verticalCenter
-          width: Math.min(implicitWidth, Math.max(0, banner.width - title.x - title.width - Style.space(16)))
+          width: Math.min(implicitWidth, Math.max(0, banner.width - title.width - Style.space(8)))
           text: root.checking || task.running ? root.summary
             : !root.total && root.counts.length && !root.partial ? tr.t("nonePending") : root.summary
           font.bold: true
@@ -589,6 +535,43 @@ BarWidget {
           : tr.t(root.scope === "core" ? "coreHint" : "checkHint")
         onClicked: reviewing ? root.launch() : root.refresh()
         onRightClicked: root.refresh()
+
+        Item {
+          id: sky
+          visible: primary.reviewing
+          anchors.fill: parent
+          clip: true
+          Timer {
+            id: twinkle
+            property int frame: 0
+            interval: Style.duration(150)
+            repeat: true
+            running: root.popupOpen && primary.reviewing && !Style.reduceMotion
+            onTriggered: frame = (frame + 1) % 40
+          }
+          TextMetrics {
+            id: actionMetrics
+            font.family: primary.fontFamily
+            font.pixelSize: primary.fontSize
+            text: primary.text
+          }
+          Repeater {
+            id: stars
+            model: 18
+            delegate: Rectangle {
+              required property int index
+              readonly property real phase: (index * 13 + twinkle.frame * (1 + index % 2)) * Math.PI / 20
+              readonly property bool nearText: Math.abs(x - sky.width / 2) < actionMetrics.advanceWidth / 2 + Style.space(6)
+              width: Math.max(1, Style.space(1))
+              height: width
+              x: Math.round(sky.width * ((index * 37 + 11) % 101) / 101)
+              y: Math.round((sky.height - height) * (nearText ? (index % 2 ? 0.88 : 0.12)
+                : 0.08 + ((index * index * 3 + 7 * index) % 31) / 36))
+              color: trigger.useActiveColor ? trigger.activeColor : trigger.foreground
+              opacity: (nearText ? 0.6 : 1) * (0.36 + 0.21 * Math.cos(phase))
+            }
+          }
+        }
       }
       RowLayout {
         Layout.fillWidth: true
