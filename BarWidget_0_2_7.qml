@@ -14,7 +14,7 @@ BarWidget {
   moduleName: "io.github.blockdyor.upd8"
   // Keep the version in the loaded component. Reading manifest.json would
   // report the new files even when the shell is still running older QML.
-  readonly property string widgetVersion: "0.2.6"
+  readonly property string widgetVersion: "0.2.7"
   Commons.ShellIpc {
     target: root.moduleName
     function version(): string { return root.widgetVersion }
@@ -22,11 +22,8 @@ BarWidget {
   implicitWidth: trigger.implicitWidth
   implicitHeight: trigger.implicitHeight
   property bool popupOpen: false
-  property bool verifying: false
   property var counts: []
   property var extra: ({})
-  readonly property string checked: lastCheck > 0 && counts.length
-    ? new Date(lastCheck).toLocaleString(Qt.locale(Commons.I18n.formatLocale), "MM-dd hh:mm") : ""
   readonly property string symbol: {
     switch (settings?.icon) {
       case "Flat": return "󰃨"
@@ -60,7 +57,7 @@ BarWidget {
       const [name, action, check] = providers[key]
       const value = extra[key]
       // A completed firmware check can have no offers and no covered devices.
-      // Keep coverage in the tooltip and info view alongside the commands.
+      // Keep coverage alongside the commands in the source tooltip.
       const noCoverage = value === "unsupported"
       list.push({ name, shortName: key === "npm" ? "npm" : name, action,
         check: noCoverage ? check + "\n" + tr.t("unsupported") : check,
@@ -98,6 +95,7 @@ BarWidget {
   function sourceStatus(source) {
     if (checking) return tr.t("busy")
     if (!counts.length) return tr.t("unchecked")
+    if (source.action === "w" && plan === "i") return tr.t("setup")
     if (source.note) return source.note
     const n = source.rows.length
     if (!n) return tr.t(source.failed ? "unknown" : "current")
@@ -135,7 +133,6 @@ BarWidget {
   }
   function showSource(index) {
     const first = sources.slice(0, index).reduce((sum, s) => sum + s.rows.length, 0)
-    verifying = false
     // Wait for the details view to become visible and finish layout.
     Qt.callLater(() => details.positionViewAtIndex(first, ListView.Beginning))
   }
@@ -188,9 +185,7 @@ BarWidget {
       sourceView.contentY = 0
       if (total) reconcile()
     }
-    if (!popupOpen) verifying = false
   }
-  onVerifyingChanged: sourceView.contentY = 0
   onScopeChanged: if (loaded) reconcile()
   Process {
     running: root.counts[0] > 0 || root.counts[1] > 0
@@ -384,30 +379,43 @@ BarWidget {
         clip: true
         color: Util.alpha(Commons.Color.popups.text, 0.12)
 
-        // One-pixel points stay at fixed coordinates. Only brightness changes.
-        Timer {
-          id: twinkle
-          property int frame: 0
-          interval: Style.duration(150)
-          repeat: true
-          running: root.popupOpen && !Style.reduceMotion
-          onTriggered: frame = (frame + 1) % 40
-        }
-        Repeater {
-          id: stars
-          model: 18
-          delegate: Rectangle {
-            required property int index
-            readonly property real phase: (index * 13 + twinkle.frame * (1 + index % 2)) * Math.PI / 20
-            readonly property bool nearText: x < title.x + title.width + Style.space(6)
-              || x > totalLabel.x - Style.space(6)
-            width: Math.max(1, Style.space(1))
-            height: width
-            x: Math.round(banner.width * ((index * 37 + 11) % 101) / 101)
-            y: Math.round((banner.height - height) * (nearText ? (index % 2 ? 0.88 : 0.12)
-              : 0.08 + ((index * index * 3 + 7 * index) % 31) / 36))
-            color: banner.ink
-            opacity: (nearText ? 0.6 : 1) * (0.36 + 0.21 * Math.cos(phase))
+        // A single star field moves with the action. Leave the label area clear.
+        Item {
+          id: sky
+          parent: primary.reviewing ? primary : banner
+          anchors.fill: parent
+          clip: true
+          Timer {
+            id: twinkle
+            property int frame: 0
+            interval: Style.duration(150)
+            repeat: true
+            running: root.popupOpen && !Style.reduceMotion
+            onTriggered: frame = (frame + 1) % 40
+          }
+          TextMetrics {
+            id: actionMetrics
+            font.family: primary.fontFamily
+            font.pixelSize: primary.fontSize
+            text: primary.text
+          }
+          Repeater {
+            id: stars
+            model: 18
+            delegate: Rectangle {
+              required property int index
+              readonly property real phase: (index * 13 + twinkle.frame * (1 + index % 2)) * Math.PI / 20
+              readonly property bool nearText: primary.reviewing
+                ? Math.abs(x - sky.width / 2) < actionMetrics.advanceWidth / 2 + Style.space(6)
+                : x < title.x + title.width + Style.space(6) || x > totalLabel.x - Style.space(6)
+              width: Math.max(1, Style.space(1))
+              height: width
+              x: Math.round(sky.width * ((index * 37 + 11) % 101) / 101)
+              y: Math.round((sky.height - height) * (nearText ? (index % 2 ? 0.88 : 0.12)
+                : 0.08 + ((index * index * 3 + 7 * index) % 31) / 36))
+              color: banner.ink
+              opacity: (nearText ? 0.6 : 1) * (0.36 + 0.21 * Math.cos(phase))
+            }
           }
         }
         LabelText {
@@ -443,7 +451,7 @@ BarWidget {
       Flickable {
         id: sourceView
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(overview.implicitHeight, Style.space(root.verifying ? 310 : 210))
+        Layout.preferredHeight: Math.min(overview.implicitHeight, Style.space(210))
         Layout.minimumHeight: Style.space(36)
         contentWidth: width
         contentHeight: overview.implicitHeight
@@ -457,14 +465,7 @@ BarWidget {
         Column {
           id: overview
           width: sourceView.width - (sourceView.interactive ? sourceScroll.width + Style.space(4) : 0)
-          spacing: Style.space(root.verifying ? 9 : 4)
-          LabelText {
-            visible: root.verifying
-            width: parent.width
-            text: tr.t("privacy")
-            wrapMode: Text.Wrap
-            elide: Text.ElideNone
-          }
+          spacing: Style.space(4)
           Repeater {
             model: root.sources
             delegate: Item {
@@ -473,18 +474,8 @@ BarWidget {
               required property var modelData
               width: overview.width
               implicitHeight: Math.max(sourceName.implicitHeight, status.implicitHeight)
-                + (root.verifying ? commandLabel.implicitHeight : 0)
-              LabelText {
-                id: commandLabel
-                anchors.bottom: parent.bottom
-                width: parent.width
-                visible: root.verifying
-                opacity: 0.8
-                font.pixelSize: Style.font.bodySmall
-                text: "$ " + sourceRow.modelData.check
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
-              }
+              readonly property bool setup: modelData.action === "w" && root.plan === "i"
+                && !root.offline && !root.busy
               readonly property bool pending: modelData.rows.length > 0
               LabelText {
                 id: marker
@@ -515,12 +506,15 @@ BarWidget {
               }
               HoverHandler {
                 id: hover
-                cursorShape: sourceRow.pending ? Qt.PointingHandCursor : Qt.ArrowCursor
+                cursorShape: sourceRow.pending || sourceRow.setup ? Qt.PointingHandCursor : Qt.ArrowCursor
               }
-              PanelToolTip { visible: !root.verifying && hover.hovered; text: sourceRow.modelData.check }
+              PanelToolTip {
+                visible: hover.hovered
+                text: sourceRow.setup ? tr.t("setupHint") : sourceRow.modelData.check
+              }
               TapHandler {
-                enabled: sourceRow.pending
-                onTapped: root.showSource(sourceRow.index)
+                enabled: sourceRow.pending || sourceRow.setup
+                onTapped: sourceRow.setup ? root.launch() : root.showSource(sourceRow.index)
               }
             }
           }
@@ -528,14 +522,14 @@ BarWidget {
       }
       Rectangle {
         Layout.fillWidth: true
-        visible: !root.verifying && root.total > 0
+        visible: root.total > 0
         implicitHeight: Style.space(1)
         color: Commons.Color.popups.text // qmllint disable missing-property
         opacity: 0.22
       }
       ListView {
         id: details
-        visible: !root.verifying && count > 0
+        visible: count > 0
         Layout.fillWidth: true
         Layout.minimumHeight: Math.min(Style.space(40), contentHeight)
         Layout.preferredHeight: Math.min(Style.space(150), Math.max(1, contentHeight))
@@ -571,98 +565,30 @@ BarWidget {
           }
         }
       }
-      RowLayout {
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        visible: root.verifying
-        Button {
-          text: tr.t("files")
-          focusable: true
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          horizontalPadding: Style.space(3)
-          onClicked: {
-            root.close()
-            Qt.openUrlExternally(Qt.resolvedUrl("."))
-          }
-        }
-        Item { Layout.fillWidth: true }
-        Button {
-          text: tr.t("back")
-          focusable: true
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          horizontalPadding: Style.space(3)
-          onClicked: root.verifying = false
-        }
-      }
       LabelText {
         Layout.fillWidth: true
         visible: root.taskFailure !== ""
         text: visible ? tr.t(root.taskFailure) : ""
         wrapMode: Text.Wrap
       }
-      RowLayout {
+      Button {
+        id: primary
+        readonly property bool reviewing: root.total > 0 && !root.offline && !root.checking && !task.running
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        spacing: Style.space(4)
-        opacity: 0.8
-        LabelText {
-          Layout.minimumWidth: 0
-          Layout.fillWidth: true
-          Layout.maximumWidth: implicitWidth
-          fontSizeMode: Text.HorizontalFit
-          minimumPixelSize: Style.font.caption
-          font.pixelSize: Style.font.bodySmall
-          text: tr.t(root.offline ? "offline" : root.mode === "Manual" ? "manual" : panel.compact ? "autoShort" : "auto")
-        }
-        Button {
-          focusable: true
-          horizontalPadding: Style.space(3)
-          verticalPadding: 0
-          iconText: "󰋽"
-          tooltipText: tr.t(root.verifying ? "back" : "verifyHint")
-          onClicked: root.verifying = !root.verifying
-        }
-        Item { Layout.fillWidth: true }
-        LabelText {
-          Layout.minimumWidth: 0
-          Layout.fillWidth: true
-          Layout.maximumWidth: implicitWidth
-          horizontalAlignment: Text.AlignRight
-          wrapMode: Text.Wrap
-          elide: Text.ElideNone
-          font.pixelSize: Style.font.bodySmall
-          text: root.checked
-        }
-      }
-      RowLayout {
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        spacing: Style.space(6)
-        Button {
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          opacity: enabled || root.busy ? 1 : 0.55
-          enabled: root.loaded && !root.offline && !root.busy
-          focusable: true
-          background: Util.alpha(Commons.Color.popups.text, 0.06)
-          text: root.checking ? tr.t("busy") : "[ " + tr.t("check") + " ]"
-          tooltipText: tr.t(root.scope === "core" ? "coreHint" : "checkHint")
-          onClicked: root.refresh()
-        }
-        Button {
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          opacity: enabled || root.busy ? 1 : 0.55
-          enabled: !root.offline && !root.busy && root.plan.length > 0
-          active: enabled
-          focusable: true
-          background: Util.alpha(Commons.Color.popups.text, 0.06)
-          text: task.running ? tr.t("working") : "[ " + tr.t("update") + " ]"
-          tooltipText: tr.t(root.offerFwupd ? "setupHint" : "confirm")
-          onClicked: root.launch()
-        }
+        Layout.minimumHeight: Style.space(34)
+        opacity: enabled || root.busy ? 1 : 0.55
+        enabled: root.loaded && !root.offline && !root.busy
+        active: reviewing
+        focusable: true
+        background: Util.alpha(Commons.Color.popups.text, 0.08)
+        text: task.running ? tr.t("working") : root.checking ? tr.t("busy")
+          : "[ " + tr.t(root.offline ? "offline" : reviewing ? "update" : "check") + " ]"
+        tooltipText: root.offline || root.busy ? "" : reviewing
+          ? tr.t(root.offerFwupd ? "setupHint" : "confirm")
+          : tr.t(root.scope === "core" ? "coreHint" : "checkHint")
+        onClicked: reviewing ? root.launch() : root.refresh()
+        onRightClicked: root.refresh()
       }
       RowLayout {
         Layout.fillWidth: true

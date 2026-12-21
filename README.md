@@ -3,8 +3,8 @@
 Review system, app, development tool, firmware and plugin updates from one Omarchy bar icon. By [blockdyor](https://github.com/blockdyor).
 
 <p align="center">
-  <img src="preview.png" width="330" alt="Example update counts, installed and available versions, Check and Review controls">
-  <img src="verify.png" width="330" alt="Verification view with check commands and a shortcut to the local plugin directory">
+  <img src="check.png" width="330" alt="Check available with no pending updates and stars in the header">
+  <img src="preview.png" width="330" alt="Four pending updates with stars on the Review button">
 </p>
 
 ## Install
@@ -23,14 +23,14 @@ The popup footer shows the running widget version. Each release uses a distinct 
 
 ## Review a machine
 
-1. Left-click the arrows. Use the info icon beside the check mode to inspect the commands and open the local plugin folder. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
-2. Select **Check** or right-click the icon. Checks query the configured providers. A fresh check with pending updates sends one transient Omarchy notification showing the total. Cached reads and empty results stay silent.
+1. Left-click the arrows. Hover over a source to inspect its check command. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
+2. Select **Check** to query the configured providers. The button changes to **Review** when there are pending updates. Right-click the tray icon or the button to check again at any time while idle and online. A fresh check with pending updates sends one transient Omarchy notification showing the total. Cached reads and empty results stay silent.
 3. The prompt at the top shows the total across all checked sources. Sources with pending updates appear first. Rows show `↑` for pending updates and `!` for failed checks. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
 4. Choose **Review** to see the plugin revisions and commands in a terminal. Press **Enter once** to run the plan, or type `n` and press Enter to cancel. Use `d` to read plugin diffs first.
 
 upd8 applies reviewed plugins first, then runs the listed commands in order. It stops on the first failure. Package managers can resolve additional dependencies and updates. You may still need a password or a device interaction. Plan reboots for after the session finishes.
 
-The popup uses Omarchy’s theme and font. The tiny points in the [animated header](stars.gif) follow the tray icon color. They fade in place only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
+The popup uses Omarchy’s theme and font. The stars move from the header to the [Review button](stars.gif) when updates are available. They follow the tray icon color. They fade in place only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
 
 ## Coverage
 
@@ -55,11 +55,13 @@ Coverage depends on the installed tool versions, active runtimes, configured reg
 
 ### Firmware setup
 
-When the firmware row says **Install fwupd via Review**, open **Review**. If other updates are pending, type `i` and press Enter to include `omarchy pkg add fwupd`. Enter alone runs just the updates. If setup is the only action, Enter installs fwupd. Missing tools never increase the pending count.
+If fwupd is missing and no updates are pending, click **Set up fwupd** in the firmware row. Press Enter in the terminal to install it. The main button stays on **Check**.
+
+When updates are pending, choose **Review**. Type `i` and press Enter to include `omarchy pkg add fwupd`. Enter alone runs just the updates. Missing tools never increase the pending count.
 
 Setup checks firmware on any brand, including Lenovo. It refreshes metadata and lists any releases for the next review. It never flashes newly discovered firmware during setup.
 
-[Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. The firmware row shows **Up to date** when a successful check offers no updates. Hover over the row or open the info view to check coverage. **No supported devices** means the available metadata covers none of the detected devices. Firmware on those devices may still need a vendor update. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
+[Firmware support](https://fwupd.org/) varies by device across vendors. A device with several releases counts once. The firmware row shows **Up to date** when a successful check offers no updates. Hover over the row to check coverage. **No supported devices** means the available metadata covers none of the detected devices. Firmware on those devices may still need a vendor update. Firmware may require AC power and a reboot. Review the vendor instructions and the [fwupdmgr prompts](https://fwupd.github.io/libfwupdplugin/fwupdmgr.html).
 
 ### Plugin review
 
