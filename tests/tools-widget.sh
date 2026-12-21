@@ -34,6 +34,7 @@ case "${0##*/} $1" in
         else echo 'demo v1.0'; fi ;;
       upgrade) touch "$HOME/done" ;;
     esac ;;
+  "npm root") echo "$HOME" ;;
   "npm outdated") echo '{"npm":{"current":"10.0.0","wanted":"10.1.0","latest":"10.1.0"}}'; exit 1 ;;
   "npm ls")
     if [[ -e $HOME/npm-done ]]; then echo '{"dependencies":{"npm":{"version":"10.1.0"}}}'

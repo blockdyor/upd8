@@ -49,7 +49,7 @@ The popup uses Omarchy’s theme and font. The tiny points in the [animated head
 | Homebrew | `brew outdated` using available metadata, with auto-update disabled | `brew upgrade` |
 | Snap | `snap refresh --list` | `snap refresh` |
 
-The count shows pending updates. For npm, one top-level global package counts once, even when npm changes many dependencies during installation. A successful update disappears from the count when upd8 confirms the installed version.
+The count shows pending updates. upd8 skips global npm directories you do not own or cannot write to. On Arch, pacman handles distribution packages such as node-gyp. For npm, one top-level global package counts once, even when npm changes many dependencies during installation. A successful update disappears from the count when upd8 confirms the installed version.
 
 Coverage depends on the installed tool versions, active runtimes, configured registries and vendor support. Project dependencies, containers, manually downloaded software and unlisted package managers are outside these checks. A successful system update can include AUR and mise even in Core only mode.
 
