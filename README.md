@@ -23,7 +23,7 @@ The popup footer shows the running widget version. Each release uses a distinct 
 
 ## Review a machine
 
-1. Left-click the arrows. Hover over a source to inspect its check command. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
+1. Left-click the arrows. Hover over a source to see what it checks and the command it uses. The line starting with `$` shows the command. Read the status on the right for the result. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
 2. Select **Check** to query the configured providers. The button changes to **Review** when there are pending updates. Right-click the tray icon or the button to check again at any time while idle and online. A fresh check with pending updates sends one transient Omarchy notification showing the total. Cached reads and empty results stay silent.
 3. The header shows the total across all checked sources. Sources with pending updates appear first. Rows show `↑` for pending updates and `!` for failed checks. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
 4. Choose **Review** to see the plugin revisions and commands in a terminal. Press **Enter once** to run the plan, or type `n` and press Enter to cancel. Use `d` to read plugin diffs first.

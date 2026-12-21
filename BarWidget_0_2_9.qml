@@ -14,7 +14,7 @@ BarWidget {
   moduleName: "io.github.blockdyor.upd8"
   // Keep the version in the loaded component. Reading manifest.json would
   // report the new files even when the shell is still running older QML.
-  readonly property string widgetVersion: "0.2.8"
+  readonly property string widgetVersion: "0.2.9"
   Commons.ShellIpc {
     target: root.moduleName
     function version(): string { return root.widgetVersion }
@@ -35,8 +35,11 @@ BarWidget {
   readonly property string mode: settings?.mode ?? "Manual"
   readonly property bool offline: mode === "Offline"
   readonly property string scope: settings?.scope === "Core only" ? "core" : "all"
+  function checkHint(key, command) {
+    return tr.t(key + "Hint") + "\n$ " + command
+  }
   readonly property var providers: ({
-    firmware: [tr.t("firmware"), "w", "fwupdmgr refresh · fwupdmgr get-updates"],
+    firmware: [tr.t("firmware"), "w", "fwupdmgr refresh\n$ fwupdmgr get-updates"],
     mise: ["mise", "m", "mise outdated --global"],
     uv: ["uv", "u", "uv tool list --outdated"],
     npm: [tr.t("globalNpm"), "n", "npm outdated --global"],
@@ -46,10 +49,10 @@ BarWidget {
   // Keep the action codes and labels local. A result can only supply data.
   readonly property var sources: {
     const list = [
-      {name: tr.t("arch"), shortName: "Arch", action: "s", check: "checkupdates --nocolor", rows: packages[0]},
-      {name: "AUR", action: "s", check: "yay -Qua", rows: packages[1]},
-      {name: "Flatpak", action: "f", check: "flatpak remote-ls --updates", rows: packages[2]},
-      {name: tr.t("plugins"), action: "p", check: "git ls-remote · GitHub", rows: changes}
+      {name: tr.t("arch"), shortName: "Arch", action: "s", check: checkHint("arch", "checkupdates --nocolor"), rows: packages[0]},
+      {name: "AUR", action: "s", check: checkHint("aur", "yay -Qua"), rows: packages[1]},
+      {name: "Flatpak", action: "f", check: checkHint("flatpak", "flatpak remote-ls --updates"), rows: packages[2]},
+      {name: tr.t("plugins"), action: "p", check: checkHint("plugins", "git ls-remote origin"), rows: changes}
     ]
     list.forEach((source, i) => { source.failed = counts[i] < 0 })
     for (const key of scope === "core" ? [] : Object.keys(providers)) {
@@ -60,7 +63,7 @@ BarWidget {
       // Keep coverage alongside the commands in the source tooltip.
       const noCoverage = value === "unsupported"
       list.push({ name, shortName: key === "npm" ? "npm" : name, action,
-        check: noCoverage ? check + "\n" + tr.t("unsupported") : check,
+        check: checkHint(noCoverage ? "unsupported" : key, check),
         failed: value === null, unchecked: value === "unchecked", rows: Array.isArray(value) ? value : [],
         note: typeof value === "string" && !noCoverage ? tr.t(value) : "" })
     }
@@ -95,7 +98,8 @@ BarWidget {
   function sourceStatus(source) {
     if (checking) return tr.t("busy")
     if (!counts.length) return tr.t("unchecked")
-    if (source.action === "w" && plan === "i") return tr.t("setup")
+    if (source.action === "w" && offerFwupd)
+      return tr.t(offline ? "requiresFwupd" : plan === "i" ? "setup" : "missing")
     if (source.note) return source.note
     const n = source.rows.length
     if (!n) return tr.t(source.failed ? "unknown" : "current")
@@ -350,6 +354,34 @@ BarWidget {
       else root.popupOpen = !root.popupOpen
     }
   }
+  // Button.tooltipText stays on one line. Keep even long commands and URLs
+  // inside the popup, with the same theme and delay for every hint.
+  component Hint: PanelToolTip {
+    id: hint
+    required property bool requested
+    property bool below: false
+    visible: root.popupOpen && requested && text !== ""
+    delay: 700
+    // Keep the terminal hint clear of the versions and restart notice.
+    panelBackground: Util.alpha(Commons.Color.tooltip.background, 1)
+    width: below ? panel.width : Math.min(implicitWidth, panel.width)
+    height: below ? Math.max(implicitHeight, footer.height + Style.space(10)) : implicitHeight
+    y: below && parent ? parent.height + Style.space(3) : -height - Style.space(3)
+    margins: Style.space(3)
+    x: parent ? Math.max(0, (parent.width - width) / 2) : 0
+    horizontalPadding: Style.spacing.controlPaddingX
+    verticalPadding: below ? Style.space(2) : Style.spacing.controlPaddingY
+    contentItem: Text {
+      textFormat: Text.PlainText
+      font.family: hint.fontFamily
+      text: hint.text
+      color: hint.panelForeground
+      verticalAlignment: Text.AlignVCenter
+      horizontalAlignment: hint.below ? Text.AlignHCenter : Text.AlignLeft
+      font.pixelSize: hint.fontSize
+      wrapMode: Text.Wrap
+    }
+  }
   PopupCard {
     id: card
     anchorItem: root
@@ -413,6 +445,7 @@ BarWidget {
           width: sourceView.width - (sourceView.interactive ? sourceScroll.width + Style.space(4) : 0)
           spacing: Style.space(4)
           Repeater {
+            id: sourceRows
             model: root.sources
             delegate: Item {
               id: sourceRow
@@ -454,9 +487,12 @@ BarWidget {
                 id: hover
                 cursorShape: sourceRow.pending || sourceRow.setup ? Qt.PointingHandCursor : Qt.ArrowCursor
               }
-              PanelToolTip {
-                visible: hover.hovered
-                text: sourceRow.setup ? tr.t("setupHint") : sourceRow.modelData.check
+              Hint {
+                id: sourceHint
+                requested: hover.hovered && !sourceView.moving
+                text: sourceRow.modelData.action === "w" && root.offerFwupd
+                  ? tr.t(root.offline ? "requiresFwupd" : sourceRow.setup ? "setupHint" : "optionalSetup")
+                  : sourceRow.modelData.check
               }
               TapHandler {
                 enabled: sourceRow.pending || sourceRow.setup
@@ -513,9 +549,11 @@ BarWidget {
       }
       LabelText {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         visible: root.taskFailure !== ""
         text: visible ? tr.t(root.taskFailure) : ""
         wrapMode: Text.Wrap
+        elide: Text.ElideNone
       }
       Button {
         id: primary
@@ -530,9 +568,12 @@ BarWidget {
         background: Util.alpha(Commons.Color.popups.text, 0.08)
         text: task.running ? tr.t("working") : root.checking ? tr.t("busy")
           : "[ " + tr.t(root.offline ? "offline" : reviewing ? "update" : "check") + " ]"
-        tooltipText: root.offline || root.busy ? "" : reviewing
-          ? tr.t(root.offerFwupd ? "setupHint" : "confirm")
-          : tr.t(root.scope === "core" ? "coreHint" : "checkHint")
+        Hint {
+          id: actionHint
+          below: true
+          requested: primary.hot && primary.enabled
+          text: primary.reviewing ? tr.t("confirm") : tr.t(root.scope === "core" ? "coreHint" : "checkHint")
+        }
         onClicked: reviewing ? root.launch() : root.refresh()
         onRightClicked: root.refresh()
 
@@ -574,9 +615,12 @@ BarWidget {
         }
       }
       RowLayout {
+        id: footer
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Button {
+          id: github
+          readonly property string url: "https://github.com/blockdyor/upd8"
           Layout.alignment: Qt.AlignLeft
           Layout.minimumWidth: 0
           Layout.fillWidth: true
@@ -588,11 +632,15 @@ BarWidget {
           horizontalPadding: Style.space(2)
           verticalPadding: Style.space(1)
           foreground: Util.alpha(Commons.Color.popups.text, hot || activeFocus ? 1 : 0.7)
-          tooltipText: "https://github.com/blockdyor/upd8"
+          Hint {
+            id: githubHint
+            requested: github.hot
+            text: github.url
+          }
           focusable: true
           onClicked: {
             root.close()
-            Qt.openUrlExternally(tooltipText)
+            Qt.openUrlExternally(github.url)
           }
         }
         Item { Layout.fillWidth: true }
