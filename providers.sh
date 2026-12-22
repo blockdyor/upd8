@@ -149,7 +149,6 @@ step() {
 
 provider_commands() {
   local plan=$1 mode=$2 install_efi=$3 reviewed_firmware=$4
-  if [[ $plan == *s* ]]; then step "$mode" omarchy update -y; fi
   if [[ $plan == *f* ]]; then step "$mode" flatpak update --assumeyes; fi
   # The Omarchy system update already runs mise.
   if [[ $plan == *m* && $plan != *s* ]]; then step "$mode" mise upgrade --global --yes; fi

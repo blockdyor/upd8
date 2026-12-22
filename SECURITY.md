@@ -12,7 +12,11 @@ The cache under `$XDG_CACHE_HOME/upd8` (normally `~/.cache/upd8`) includes a sep
 
 ## Before updating
 
-Pressing Enter approves the entire displayed update plan, including plugin revisions and unattended package commands. Type `n` and press Enter to cancel. A closed input stream stops the session. A failure stops subsequent actions. Earlier changes remain installed.
+Review prints the entire plan before installation. For system updates launched from the widget, upd8 checks whether sudo requires authentication with `sudo -nN true`. If a password is required and there are no third-party plugin updates or firmware choices, Omarchy handles authentication as the first step. This authorizes the displayed batch, including any verified upd8 revision. Cancel at the password prompt with Ctrl+C. upd8 never reads or stores your password. Package managers and plugins run as your desktop user except for commands that request privileges.
+
+Other plans keep the Enter confirmation. Type `n` and press Enter to cancel. A closed input stream at confirmation stops the session. A command failure stops subsequent actions. Earlier changes remain installed.
+
+After successful system or firmware updates, upd8 checks for a restart request. Only a fresh Enter at the final interactive prompt calls `omarchy-system reboot`. This closes applications. Another key or closed input postpones the reboot.
 
 A package manager can resolve a different transaction at update time. Approval does not pin every package or verify the publisher. For example, `omarchy update -y` can run migrations, build AUR packages and upgrade mise tools. No provider output is interpreted as a shell command. System authentication and package manager policies still apply.
 

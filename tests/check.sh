@@ -204,6 +204,13 @@ jq '.time -= 43201' "$tmp/clean" > "$XDG_CACHE_HOME/upd8/results.json"
 # Use fake package managers to test exact command routing and cancellation.
 cat > "$tmp/bin/omarchy" <<'SYSTEM'
 #!/usr/bin/env bash
+if [[ $* == 'update -y' ]]; then
+  [[ $OMARCHY_UPDATE_UNATTENDED == 1 && -z ${GIT_ALLOW_PROTOCOL:-} ]] || exit 1
+  if [[ ${TEST_AUTH:-} == password ]]; then
+    echo 'Mock system authentication'
+    IFS= read -r answer && [[ $answer == approve ]] || exit 1
+  fi
+fi
 echo "system $*" >> "$HOME/actions"
 exit "${MOCK_RC:-0}"
 SYSTEM
@@ -257,9 +264,28 @@ rm "$tmp/query-failed"
 # A single Enter covers every listed command. Never run real privileged tools.
 cat > "$tmp/bin/sudo" <<'SUDO'
 #!/bin/bash
+case "$*" in
+  '-nN true')
+    case ${TEST_AUTH:-cached} in
+      password) echo 'sudo: a password is required' >&2; exit 1 ;;
+      cached) exit 0 ;;
+      *) echo 'sudo: policy error' >&2; exit 1 ;;
+    esac ;;
+  true) echo auth >> "$HOME/auth"; exit "${AUTH_RC:-0}" ;;
+esac
 echo "sudo $*" >> "$HOME/actions"
 SUDO
-chmod +x "$tmp/bin/sudo"
+cat > "$tmp/bin/omarchy-update-restart" <<'RESTART'
+#!/bin/bash
+[[ $* == --reboot-only && $OMARCHY_UPDATE_UNATTENDED == 1 ]] || exit 1
+if [[ -f $HOME/reboot-required ]]; then echo "Run omarchy-system reboot when ready."; fi
+RESTART
+cat > "$tmp/bin/omarchy-system" <<'REBOOT'
+#!/bin/bash
+[[ $* == reboot ]] || exit 1
+echo reboot >> "$HOME/actions"
+REBOOT
+chmod +x "$tmp/bin/"{sudo,omarchy-update-restart,omarchy-system}
 cat > "$tmp/bin/fwupdmgr" <<'OFFERS'
 #!/bin/bash
 [[ $1 == get-updates ]] || exit 1
@@ -271,6 +297,8 @@ fi
 printf '{"Devices":[{"DeviceId":"%s","Name":"Device","Version":"1","Releases":[{"Version":"2"}]}]}\n' "$id"
 OFFERS
 : > "$tmp/actions"
+if AUTH_RC=1 ./upd8.sh session munbaw <<<''; then exit 1; fi
+[[ ! -s $tmp/actions && -s $tmp/auth ]]
 ./upd8.sh session munbaw <<<'' > "$tmp/full"
 [[ $(grep -c 'Enter to start' "$tmp/full") == 1 ]]
 grep -q 'Connect AC power' "$tmp/full"
@@ -296,6 +324,7 @@ grep -q 'Firmware offers changed' "$tmp/changed"
 # No fwupdmgr on PATH, even on a CI host that has it installed. Firmware
 # setup is opt-in in a mixed plan, and never authorizes flashing a device.
 mkdir "$tmp/setup"
+ln -s "$tmp/bin/sudo" "$tmp/setup/sudo"
 for cmd in bash dirname mkdir flock cp jq timeout head wc mktemp mv rm cat chmod stat; do
   ln -s "$(command -v "$cmd")" "$tmp/setup/$cmd"
 done
@@ -491,10 +520,75 @@ printf 'wrong\ny\n' > "$tmp/answers"
 rc=0
 "$dir/upd8.sh" launch sp || rc=$?
 [[ $rc == 3 && ! -s $tmp/actions ]]
-printf '\n' > "$tmp/answers"
-"$dir/upd8.sh" launch sp
+# Exercise a real PTY with fake sudo, Omarchy and reboot. No real credentials
+# or power actions. The native password prompt replaces Enter for signed upd8.
+mkfifo "$tmp/keys"
+exec 6<>"$tmp/keys"
+start_terminal() {
+  : > "$tmp/terminal"
+  SHELL=/bin/bash TEST_AUTH="$1" timeout 15 script -qefc \
+    "bash \"$dir/upd8.sh\" session $2 from-review" /dev/null <&6 > "$tmp/terminal" &
+  terminal_pid=$!
+}
+wait_prompt() {
+  for _ in {1..150}; do
+    grep -Fq "$1" "$tmp/terminal" && return 0
+    sleep .05
+  done
+  cat "$tmp/terminal"
+  return 1
+}
+touch "$tmp/reboot-required"
+for auth in cached error; do
+  start_terminal "$auth" sp
+  wait_prompt 'Enter to start'
+  printf 'n\n' >&6
+  wait "$terminal_pid"
+  [[ ! -s $tmp/actions && $(head_id) == "$base" ]]
+done
+start_terminal password sp
+wait_prompt 'Mock system authentication'
+printf 'cancel\n' >&6
+if wait "$terminal_pid"; then exit 1; fi
+[[ ! -s $tmp/actions && $(head_id) == "$base" ]]
+if grep -q 'Enter to reboot' "$tmp/terminal"; then exit 1; fi
+start_terminal password sp
+wait_prompt 'Mock system authentication'
+[[ $(head_id) == "$base" ]]
+if grep -q 'Enter to start' "$tmp/terminal"; then exit 1; fi
+# A queued extra newline must not authorize a reboot.
+printf 'approve\n\n' >&6
+wait_prompt 'Enter to reboot now'
 [[ $(head_id) == "$target" ]]
-[[ $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem update -y' ]]
+[[ $(cat "$tmp/actions") == $'system update -y\nshell reloadPlugins' ]]
+printf '\n' >&6
+wait "$terminal_pid"
+[[ $(cat "$tmp/actions") == $'system update -y\nshell reloadPlugins\nreboot' ]]
+: > "$tmp/actions"
+start_terminal password s
+wait_prompt 'Mock system authentication'
+printf 'approve\n' >&6
+wait_prompt 'Enter to reboot now'
+printf 'n' >&6
+wait "$terminal_pid"
+grep -q 'Reboot postponed' "$tmp/terminal"
+[[ $(cat "$tmp/actions") == 'system update -y' ]]
+# A later provider failure suppresses the final reboot offer.
+: > "$tmp/actions"
+start_terminal password sf
+wait_prompt 'Mock system authentication'
+printf 'approve\n' >&6
+if wait "$terminal_pid"; then exit 1; fi
+grep -q 'flatpak update --assumeyes' "$tmp/terminal"
+if grep -q 'Enter to reboot' "$tmp/terminal"; then exit 1; fi
+[[ $(cat "$tmp/actions") == 'system update -y' ]]
+rm "$tmp/reboot-required"
+start_terminal password s
+wait_prompt 'Mock system authentication'
+printf 'approve\n' >&6
+wait "$terminal_pid"
+if grep -q 'Enter to reboot' "$tmp/terminal"; then exit 1; fi
+exec 6>&-
 "$dir/upd8.sh" cached | jq -e '.time==12345 and .counts==[0,0,0,0]'
 # If a newer upstream revision landed between Check and Review, the older
 # pending tip is already included. A missing object must stay pending.
@@ -506,7 +600,8 @@ newer=$(commit)
 # A successful IPC request can leave old QML loaded. Restart only then.
 : > "$tmp/actions"
 touch "$tmp/stale"
-"$dir/upd8.sh" session p <<<$'d\nyes'
+printf 'd\nyes\n' > "$tmp/answers"
+"$dir/upd8.sh" launch p
 [[ $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem restart shell' ]]
 "$dir/upd8.sh" cached | jq -e --arg head "${newer:0:12}" \
   '.time==12345 and .counts[3]==0 and .plugins[0][1:]==[$head,$head]'
@@ -526,7 +621,7 @@ echo '# valid change' >> "$tmp/source/upd8.sh"
 final=$(commit)
 : > "$tmp/actions"
 touch "$tmp/reload-failed"
-if MOCK_RC=1 "$dir/upd8.sh" session sp <<<y > "$tmp/unconfirmed"; then exit 1; fi
+if MOCK_RC=1 "$dir/upd8.sh" session fp <<<y > "$tmp/unconfirmed"; then exit 1; fi
 grep -q 'Files installed' "$tmp/unconfirmed"
 [[ $(head_id) == "$final" && $(cat "$tmp/actions") == $'shell reloadPlugins\nsystem restart shell' ]]
 # A merge with extra changes cannot borrow a signature from its second parent.
