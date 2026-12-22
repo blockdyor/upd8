@@ -17,7 +17,7 @@ omarchy plugin add https://github.com/blockdyor/upd8.git --enable
 
 **Upgrading from 0.2.0 or earlier?** Those versions stop at “Self-update disabled.” Run `omarchy plugin update io.github.blockdyor.upd8` once and review the changes before confirming. Starting with 0.2.1, upd8 can review and apply its own updates.
 
-**Upgrading from 0.2.1 through 0.2.3?** The installed version handles this upgrade. Versions 0.2.1 and 0.2.2 ask for the displayed commit prefix. Version 0.2.3 asks for `y` per action. Once 0.2.4 is running, Enter starts the entire reviewed plan.
+**Upgrading from 0.2.1 through 0.2.3?** The installed version handles this upgrade. Versions 0.2.1 and 0.2.2 ask for the displayed commit prefix. Version 0.2.3 asks for `y` per action. Versions 0.2.4 through 0.2.10 ask for Enter once to start the entire reviewed plan. The new flow takes effect on the next review after installing 0.2.11.
 
 The popup footer shows the running widget version. Each release uses a distinct QML filename so the shell can load it without reusing the previous widget. After a self-update, upd8 reloads the plugins and checks `omarchy-shell io.github.blockdyor.upd8 version`. If the bar still runs old code or cannot confirm the version, upd8 restarts the Omarchy shell once and checks again. For upgrades from older versions, run `omarchy restart shell` if the old controls persist. Existing settings and cached results carry over. Use **Check** to include newly supported sources.
 
@@ -26,9 +26,11 @@ The popup footer shows the running widget version. Each release uses a distinct 
 1. Left-click the arrows. Hover over a source to see what it checks and the command it uses. The line starting with `$` shows the command. Read the status on the right for the result. The [upd8 on GitHub](https://github.com/blockdyor/upd8) footer opens the project repository. New installs start in **Manual** mode.
 2. Select **Check** to query the configured providers. The button changes to **Review** when there are pending updates. Right-click the tray icon or the button to check again at any time while idle and online. A fresh check with pending updates sends one transient Omarchy notification showing the total. Cached reads and empty results stay silent.
 3. The header shows the total across all checked sources. Sources with pending updates appear first. Rows show `↑` for pending updates and `!` for failed checks. **Incomplete** means the total includes only known updates. A failed check shows **Unavailable** in its row. Click a source with updates to jump to its entries. The list scrolls within a fixed maximum height and only renders nearby rows.
-4. Choose **Review** to see the plugin revisions and commands in a terminal. Press **Enter once** to run the plan, or type `n` and press Enter to cancel. Use `d` to read plugin diffs first.
+4. Choose **Review** to see the plan in a terminal. For a system update that needs a password, authenticate at Omarchy’s sudo prompt to start the whole plan. Press **Ctrl+C** at that prompt to cancel. A verified upd8 update can be part of the same plan.
+5. If you see **Enter to start**, press Enter once to approve or type `n` and press Enter to cancel. This menu stays available for third-party plugins, firmware choices, plans without a system update, and cached or passwordless sudo.
+6. If a restart is needed after a successful batch, save your work. At **Enter to reboot now**, press Enter to reboot or another key to postpone. Omarchy may print a reboot reminder during its own step. You can wait for upd8’s final prompt.
 
-upd8 applies reviewed plugins first, then runs the listed commands in order. It stops on the first failure. Package managers can resolve additional dependencies and updates. You may still need a password or a device interaction. Plan reboots for after the session finishes.
+The system update runs first, followed by reviewed plugins and the remaining commands. A failed command stops the sequence. Package managers can resolve additional dependencies and updates. Device prompts, expired credentials and separate authorization policies can still require interaction.
 
 The popup uses Omarchy’s theme and font. Stars appear only inside the [Review button](stars.gif) when updates are available. They follow the tray icon color. They fade in place only while the popup is open and stay still with reduced motion enabled. The icon reflects the known count, independent of severity. It uses the theme foreground for zero or unchecked, amber for 1–4, orange for 5–9 and red for 10 or more.
 
@@ -67,7 +69,7 @@ Setup checks firmware on any brand, including Lenovo. It refreshes metadata and 
 
 Starting in 0.2.5, upd8 verifies its own updates against the installed [maintainer public key](maintainer.asc). Review the [trust and merge rules](SECURITY.md#self-update-authentication) before installing. Third-party plugins still require independent review.
 
-The terminal shows each plugin’s repository, short commit IDs and change summary. Type `d` for full commit IDs, recent subjects and text diffs. The plan appears again before you approve it. A changed remote tip, branch, origin or working tree stops installation of that plugin and all later actions. Treat diff content as untrusted. Binary changes need separate review. Cancelled updates stay pending.
+The terminal shows each plugin’s repository, short commit IDs and change summary. When the menu offers `d`, use it for full commit IDs, recent subjects and text diffs. For plugin-only review before a combined update, run `bash ~/.config/omarchy/plugins/io.github.blockdyor.upd8/upd8.sh review`. The plan appears again before you approve it. A changed remote tip, branch, origin or working tree stops installation of that plugin and all later actions. Treat diff content as untrusted. Binary changes need separate review. Cancelled updates stay pending.
 
 ## Privacy and settings
 

@@ -414,13 +414,20 @@ apply_plugin() {
   fi
 }
 
+# Only the explicit password-required result qualifies. A cached grant,
+# a missing sudo binary or an unknown policy error keeps the normal menu.
+needs_password() {
+  local message
+  if message=$(LC_ALL=C sudo -nN true 2>&1); then return 1; fi
+  [[ $message == 'sudo: a password is required' ]]
+}
+
 # Run under session's errexit, never as the condition of an if or ||.
 # Git restrictions are local to review and must not affect system commands.
 review_plan() {
   local -x LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_NO_REPLACE_OBJECTS=1
   local dir id answer start="Enter to start" hint='' saved_mask
-  local -a pending=() diff_args=(--no-ext-diff --no-textconv --no-color --no-renames)
-  local -A bases targets urls refs branches versions
+  local -a diff_args=(--no-ext-diff --no-textconv --no-color --no-renames)
   saved_mask=$(umask)
   umask 077
   if [[ $plan == *p* ]]; then
@@ -450,6 +457,7 @@ review_plan() {
   fi
   while true; do
     printf '\n[upd8] Update plan\n'
+    if [[ $plan == s* ]]; then system_step show; fi
     for id in "${pending[@]}"; do
       printf '  %s → %.12s\n' "$id" "${targets[$id]}"
     done
@@ -467,6 +475,18 @@ review_plan() {
       echo '  fwupdmgr refresh · fwupdmgr get-updates'
       echo 'New firmware waits for your next review.'
     fi
+    if [[ $plan == s* || $plan == *w ]]; then
+      echo 'If a restart is required, upd8 will ask after the last step.'
+    fi
+    # Only a click on Review may hand approval to Omarchy's own sudo
+    # prompt. Keep the menu for unsigned plugins, firmware choices, cached
+    # credentials and scripted callers. Never read a password in upd8.
+    if [[ $from_review == from-review && -t 0 && -t 1 && $plan == s* && $plan != *[wi] ]] &&
+        { (( ${#pending[@]} == 0 )) || [[ ${#pending[@]} == 1 && ${pending[0]} == "$self" ]]; } &&
+        needs_password; then
+      echo 'Authenticate with Omarchy to start the whole plan. Ctrl+C cancels at the password prompt.'
+      break
+    fi
     printf '\n%s%s · n to cancel  ' "$start" "$hint"
     IFS= read -r answer || { echo 'Input closed. No updates started.'; exit 1; }
     printf '\n'
@@ -481,6 +501,14 @@ review_plan() {
     echo 'Unrecognized answer. No updates started.'
     exit 1
   done
+  umask "$saved_mask"
+}
+
+apply_plugins() {
+  local -x LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_NO_REPLACE_OBJECTS=1
+  local id saved_mask
+  saved_mask=$(umask)
+  umask 077
   for id in "${pending[@]}"; do
     if [[ $id != "$self" ]]; then apply_plugin "$id" 2> >(review_output >&2); fi
   done
@@ -511,8 +539,50 @@ setup_firmware() (
     else "Devices with firmware updates: \(length). Open Review to inspect them." end' <<<"$result"
 )
 
+# Omarchy logs the update inside its own PTY, with a separate sudo
+# timestamp. Let it authenticate first and manage its own keepalive.
+system_step() {
+  OMARCHY_UPDATE_UNATTENDED=1 step "$1" omarchy update -y
+}
+
+reboot_needed() {
+  local notice
+  if [[ $1 == s* ]] && command -v omarchy-update-restart >/dev/null; then
+    # Ask Omarchy to check the running kernel, state marker and Hyprland
+    # without restarting services or asking an interactive question.
+    if notice=$(OMARCHY_UPDATE_UNATTENDED=1 omarchy-update-restart --reboot-only </dev/null) &&
+        [[ $notice == *'omarchy-system reboot'* ]]; then
+      return 0
+    fi
+  fi
+  if [[ $1 == *w ]]; then
+    probe fwupdmgr get-devices --json --no-authenticate --no-unreported-check --no-metadata-check --no-remote-check |
+      jq -e 'any(.Devices[]; .UpdateState == "needs-reboot")' >/dev/null 2>&1
+    return $?
+  fi
+  return 1
+}
+
+offer_reboot() {
+  local key
+  [[ -t 0 && -t 1 ]] || return 0
+  reboot_needed "$1" || return 0
+  # Discard typeahead from earlier prompts before accepting a fresh key.
+  while IFS= read -rsn 1 -t 0.1 key; do :; done
+  printf '\n[upd8] Restart required. Save your work first.\nEnter to reboot now · any other key to postpone  '
+  if IFS= read -rsn 1 key && [[ -z $key ]]; then
+    printf '\n'
+    omarchy-system reboot
+  else
+    printf '\nReboot postponed.\n'
+  fi
+}
+
 session() (
   set -e
+  local from_review=${2:-}
+  local -a pending=()
+  local -A bases targets urls refs branches versions
   local plan=$1 install_efi=false setup=false self_version="" reviewed_firmware=""
   valid_plan "$plan" || exit 2
   cd "$HOME"
@@ -532,12 +602,19 @@ session() (
   fi
   # A restarted shell or package manager must not inherit the session lock.
   review_plan
+  if [[ $plan == s* ]]; then
+    system_step run 8<&-
+  elif [[ $plan == *w || $setup == true ]]; then
+    sudo true 8<&-
+  fi
+  if (( ${#pending[@]} )); then apply_plugins; fi
   if [[ -n $self_version ]]; then
     echo 'Refreshing the bar…'
     refresh_widget "$self_version" 8<&-
   fi
   provider_commands "$plan" run "$install_efi" "$reviewed_firmware" 8<&-
   if [[ $setup == true ]]; then setup_firmware 8<&-; fi
+  offer_reboot "$plan" 8<&-
 )
 
 # System, Flatpak, plugins, mise, uv, npm, Homebrew, Snap, firmware update or optional setup.
@@ -559,7 +636,7 @@ launch() (
     cp -- "$script" "$plugin_root/providers.sh" "$plugin_root/maintainer.asc" "$work/"
     script="$work/upd8.sh"
   fi
-  args=(bash "$script" session "$1")
+  args=(bash "$script" session "$1" from-review)
   # The positional parameters belong to the inner Bash process.
   # shellcheck disable=SC2016
   printf -v command '%q ' flock --close "$work/lock" bash -c \
@@ -578,7 +655,7 @@ launch() (
 
 case ${1:-} in
   launch) launch "${2:-}" ;;
-  session) session "${2:-}" ;;
+  session) session "${2:-}" "${3:-}" ;;
   review) session p ;;
   cached) cached "${2:-all}" ;;
   scheduled|refresh) scan_updates "$1" "${2:-all}" ;;
