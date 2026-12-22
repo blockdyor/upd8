@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import Quickshell
 import Quickshell.Io
+import Quickshell.Networking
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -14,7 +15,7 @@ BarWidget {
   moduleName: "io.github.blockdyor.upd8"
   // Keep the version in the loaded component. Reading manifest.json would
   // report the new files even when the shell is still running older QML.
-  readonly property string widgetVersion: "0.2.9"
+  readonly property string widgetVersion: "0.2.10"
   Commons.ShellIpc {
     target: root.moduleName
     function version(): string { return root.widgetVersion }
@@ -160,17 +161,31 @@ BarWidget {
     })
   }
 
-  function schedule() {
-    clock.stop()
-    if (!loaded || mode !== "Every 12 hours" || busy) return
-    const delay = lastCheck + 43200000 - Date.now()
-    clock.interval = Math.max(100, Math.min(43200000, delay))
-    clock.start()
+  // Observe NetworkManager's existing state without requesting a probe.
+  // Some machines have no backend or deliberately disable connectivity tests.
+  readonly property bool networkReady: Networking.backend !== NetworkBackendType.NetworkManager
+    || Networking.connectivity === NetworkConnectivity.Full
+    || ((!Networking.canCheckConnectivity || !Networking.connectivityCheckEnabled)
+        && Networking.connectivity !== NetworkConnectivity.None
+        && Networking.connectivity !== NetworkConnectivity.Portal)
+
+  // A long QML countdown pauses in suspend. Compare wall time on startup,
+  // reconnect and each local tick, even if the link never changed during sleep.
+  Timer {
+    id: clock
+    interval: 60000
+    repeat: true
+    triggeredOnStart: true
+    running: root.loaded && root.mode === "Every 12 hours" && !root.busy && root.networkReady
+    onTriggered: Qt.callLater(root.checkDeadline)
+  }
+  function checkDeadline() {
+    // Let pending process output update lastCheck before deciding to scan.
+    if (clock.running && Date.now() - lastCheck >= 43200000) refresh(true)
   }
   function refresh(automatic = false) {
     if (offline || busy || !loaded) return
     taskFailure = ""
-    clock.stop()
     scan.command = ["bash", root.script, automatic ? "scheduled" : "refresh", scope]
     scan.running = true
   }
@@ -211,20 +226,12 @@ BarWidget {
     onExited: function(exitCode, exitStatus) {
       root.taskFailure = exitCode === 0 ? "" : exitCode === 3 ? "sessionFailed" : "failed"
       if (root.taskFailure) root.popupOpen = true
-      Qt.callLater(() => {
-        root.reconcile()
-        root.schedule()
-      })
+      Qt.callLater(root.reconcile)
     }
   }
 
   Commons.Translations { id: tr; directory: Qt.resolvedUrl("i18n") }
   Component.onCompleted: scan.running = true
-  onModeChanged: schedule()
-  Timer {
-    id: clock
-    onTriggered: root.refresh(true)
-  }
   Process {
     id: scan
     command: ["bash", root.script, "cached", root.scope]
@@ -272,7 +279,6 @@ BarWidget {
           root.lastCheck = root.loaded ? Date.now() : 0
         } finally {
           root.loaded = true
-          Qt.callLater(root.schedule)
         }
       }
     }

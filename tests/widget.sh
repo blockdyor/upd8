@@ -17,13 +17,23 @@ cp -R "$widget" i18n "$tmp/widget"
 # Expose the private views in this copy only.
 sed -i '/^  id: root$/a\  readonly property var testList: details\n  readonly property var testCard: card\n  readonly property var testBanner: banner\n  readonly property var testTotal: totalLabel\n  readonly property var testTwinkle: twinkle\n  readonly property var testTrigger: trigger\n  readonly property var testStars: stars\n  readonly property var testSky: sky\n  readonly property var testAction: primary\n  readonly property var testClock: clock\n  readonly property var testActionHint: actionHint\n  readonly property var testGithubHint: githubHint\n  readonly property var testSources: sourceRows' "$tmp/widget/$widget"
 sed -i '/^              id: sourceRow$/a\              readonly property var testHint: sourceHint' "$tmp/widget/$widget"
+# Simulate link transitions without touching the host's network or clock.
+sed -i -e 's/Networking\./root.testNetwork./g' -e '/^  id: root$/a\
+  readonly property QtObject testNetwork: QtObject {\
+    property int backend: NetworkBackendType.NetworkManager\
+    property int connectivity: NetworkConnectivity.Full\
+    property bool canCheckConnectivity: true\
+    property bool connectivityCheckEnabled: true\
+  }' "$tmp/widget/$widget"
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CACHE_HOME="$tmp/home/.cache" XDG_CONFIG_HOME="$tmp/home/.config"
 export PATH="$tmp/bin:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME="" QT_STYLE_OVERRIDE=""
 cat > "$tmp/widget/upd8.sh" <<'STUB'
 case $1 in
   cached) cat "$HOME/data" ;;
   refresh) sleep 0.6; jq '.fresh=true' "$HOME/data" ;;
-  scheduled) echo '{"fresh":true,"time":1,"counts":[0,0,0,0],"packages":[[],[],[]],"plugins":[]}' ;;
+  scheduled)
+    echo scheduled >> "$HOME/checks"
+    jq -cn '{fresh:true,time:now|floor,counts:[0,0,0,0],packages:[[],[],[]],plugins:[]}' ;;
   *) exit 1 ;;
 esac
 STUB
@@ -39,6 +49,7 @@ jq -cn '{time:now|floor,counts:[5000,0,-1,-1],
 cat > "$tmp/config/shell.qml" <<QML
 import QtQuick
 import Quickshell
+import Quickshell.Networking
 import qs.Commons
 ShellRoot {
   id: app
@@ -227,6 +238,52 @@ ShellRoot {
           w.packages = [["sample 1 → 2"], [], []]
           w.popupOpen = false
           app.check(!w.testTwinkle.running, "closing stops twinkle")
+          app.check(w.testClock.interval === 60000 && w.testClock.repeat, "local deadline check every minute")
+          w.testClock.interval = 60
+          w.lastCheck = Date.now() - 8 * 3600000
+          break
+        case 14:
+          app.check(w.lastCheck < Date.now() - 7 * 3600000, "short sleep keeps the original deadline")
+          // Jump across the deadline with no signal from NetworkManager.
+          w.lastCheck -= 5 * 3600000
+          break
+        case 15:
+          app.check(Date.now() - w.lastCheck < 60000 && w.testClock.running, "catch up once after sleep with link up")
+          w.testClock.interval = 60000
+          w.testNetwork.connectivity = NetworkConnectivity.None
+          w.lastCheck = Date.now() - 48 * 3600000
+          break
+        case 16:
+          app.check(!w.testClock.running, "wait for network")
+          w.testNetwork.connectivity = NetworkConnectivity.Portal
+          app.check(!w.testClock.running, "wait for captive portal")
+          w.testNetwork.connectivity = NetworkConnectivity.Full
+          break
+        case 17:
+          app.check(Date.now() - w.lastCheck < 60000, "catch up on reconnect without waiting for the next tick")
+          w.testNetwork.connectivity = NetworkConnectivity.None
+          w.testNetwork.connectivity = NetworkConnectivity.Full
+          break
+        case 18:
+          w.settings = {mode:"Manual"}
+          w.lastCheck = Date.now() - 13 * 3600000
+          w.testNetwork.connectivity = NetworkConnectivity.None
+          w.testNetwork.connectivity = NetworkConnectivity.Full
+          break
+        case 19:
+          app.check(!w.testClock.running, "manual stays manual after reconnect")
+          w.settings = {mode:"Offline"}
+          w.testNetwork.connectivity = NetworkConnectivity.None
+          w.testNetwork.connectivity = NetworkConnectivity.Full
+          break
+        case 20:
+          app.check(!w.testClock.running && Date.now() - w.lastCheck >= 13 * 3600000, "offline ignores reconnect")
+          w.testNetwork.connectivity = NetworkConnectivity.Limited
+          w.testNetwork.connectivityCheckEnabled = false
+          app.check(w.networkReady, "disabled connectivity tests do not block a connected link")
+          w.testNetwork.backend = NetworkBackendType.None
+          w.testNetwork.connectivity = NetworkConnectivity.None
+          app.check(w.networkReady, "wall clock fallback without NetworkManager")
           console.log("WIDGET_PASS")
           Qt.quit()
       }
@@ -239,6 +296,8 @@ if ! grep -q WIDGET_PASS "$tmp/log" || grep -Eq 'FAILED|TypeError|ReferenceError
   cat "$tmp/log"
   exit 1
 fi
+# One explicit scheduled fixture, one wake and one overdue reconnect.
+[[ $(wc -l < "$HOME/checks") == 3 ]]
 [[ $(wc -l < "$HOME/toasts") == 1 ]]
 grep -q -- '--transient upd8 5002' "$HOME/toasts"
 if grep -Eq 'img|bad|sample|Firmware|example' "$HOME/toasts"; then exit 1; fi
