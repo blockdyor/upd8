@@ -71,11 +71,13 @@ The terminal shows each plugin’s repository, short commit IDs and change summa
 
 ## Privacy and settings
 
-- **Update checks** defaults to **Manual**. **Every 12 hours** schedules from the last check, including manual checks. **Offline** prevents new network checks and update actions. Changing modes does not stop work already started.
+- **Update checks** defaults to **Manual**. **Every 12 hours** counts from the last check, including manual checks and time spent asleep or powered off. If overdue, upd8 checks once on login or when the network returns. If the connection stays up across suspend, it catches up within a minute of waking. **Offline** prevents new network checks and update actions. Changing modes does not stop work already started.
 - **Sources** defaults to **All installed**. Choose **Core only** to avoid the extra registry and firmware probes. A previously saved automatic schedule remains active after an upgrade.
 - **Notifications** defaults to **Count only**. Choose **Off** to suppress notifications. No package names, plugin IDs or device information appear in them.
 
 upd8 has no analytics or relay. Checks can reveal your IP, package names or repository interests to configured providers and GitHub. Each provider has its own network, telemetry and cache settings. See [SECURITY.md](SECURITY.md) for what is stored and which code runs.
+
+The scheduler reads the clock locally once a minute while idle and online. It uses NetworkManager’s existing connectivity status when available and sends no separate connectivity probes.
 
 The widget compares pending entries with local versions on startup, after a review and when opening the popup. This preserves the 12-hour schedule. With inotify-tools, it also checks after pacman releases its database lock. Flatpak reconciliation compares the deployed ref and commit, and Snap compares the package revision. Failed or ambiguous local lookups leave entries pending. Run **Check** again if a provider has changed or an update requires a restart.
 
