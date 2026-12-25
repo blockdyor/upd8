@@ -141,7 +141,7 @@ cached() (
     # Compare only changed packages with Arch's version ordering.
     jq -r '.packages[:2][][]' "$snapshot" | awk '
       NR==FNR { installed[$1]=$2; next }
-      NF==4 && $3=="→" && ($1 in installed) && installed[$1]!=$2 {
+      NF>=4 && $3=="→" && ($1 in installed) && installed[$1]!=$2 {
         print $1, installed[$1], $4
       }' "$work/local" - |
     while read -r name current target; do

@@ -248,7 +248,7 @@ chmod +x "$tmp/bin/pacman" "$tmp/bin/flatpak"
 cache="$XDG_CACHE_HOME/upd8/results.json"
 jq -cn --arg hash "${next:0:12}" '{
   time: 12345, counts:[2,1,1,1],
-  packages:[["mise-bin 2026.12.12-1 → 2026.12.13-1","pending 1 → 2"],["aur-sample 2 → 3"],["org.example.App/x86_64/stable abcd1234abcd 2"]],
+  packages:[["mise-bin 2026.12.12-1 → 2026.12.13-1","pending 1 → 2"],["aur-sample 2 → 3 [4h44m]"],["org.example.App/x86_64/stable abcd1234abcd 2"]],
   plugins:[["test.plugin","000000000000",$hash]]
 }' > "$cache"
 ACTIVE=abcd1234abce ./upd8.sh cached | jq -e '.counts[2]==1'
